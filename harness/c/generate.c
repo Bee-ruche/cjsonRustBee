@@ -3492,7 +3492,8 @@ static int special(text *t, const char *leaf, size_t number)
            byte, with what it holds, both formats; Strings of 248 to 258 bytes, at the rooms around their blocks (print:
            the first block, 256, holds a String of up to 252 bytes, quotes and the byte more ensure asks for included);
            arrays nested 999 and 1000 deep (the nesting limit), and objects nested 20 and 250 deep, formatted (their text
-           grows as the square of their depth: past the answer's buffer, refused); format bytes other than 0 and 1;
+           grows as the square of their depth); format bytes other than 0 and 1; arrays of falses, formatted, whose answer
+           is one byte shorter than the answer's buffer, as long, and one byte longer (refused);
            forms refused */
         static const char *trees[] = {
             "n", "f", "t", "i", "d", "s", "S", "E", "c", "r", "z", "R", "x", "y", "[]", "{}", "[n]", "[nft]", "[is]", "{kn}",
@@ -3577,6 +3578,19 @@ static int special(text *t, const char *leaf, size_t number)
                 put_two(t, 4);
             put(t, formats[k]);
             p = "{k[n]K{kt}}", fixed_tree(t, &p, 0, 1, 0);
+            return 1;
+        }
+        k -= 3;
+        if (k < 3) {                                                 /* the answer at the answer's buffer: one byte under, at it, one byte over */
+            /* formatted, k falses print as 7k bytes: for print, three blocks (256, a growth, the copy) and 6k + 52 bytes of
+               buffer, equal at k = 45; for print_buffered, with a prebuffer of 1000, one block and 6k + 64, equal at 61 */
+            size_t falses = (buffered ? 60 : 44) + k;
+            put_two(t, 65535);
+            if (buffered)
+                put_two(t, 1000);
+            put(t, 1), put(t, 32), put_two(t, falses);
+            for (n = 0; n < falses; n++)
+                put(t, 1);
             return 1;
         }
         k -= 3;
