@@ -102,3 +102,13 @@ pub const ANSWER: Leaf = compare::answer;
 pub mod duplicate;
 #[cfg(unit = "duplicate")]
 pub const ANSWER: Leaf = duplicate::answer;
+
+#[cfg(unit = "get_object_item")]
+pub mod get_object_item;
+#[cfg(unit = "get_object_item")]
+pub const ANSWER: Leaf = get_object_item::answer;
+
+#[cfg(unit = "get_array_item")]
+pub mod get_array_item;
+#[cfg(unit = "get_array_item")]
+pub const ANSWER: Leaf = get_array_item::answer;

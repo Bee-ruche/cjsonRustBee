@@ -24,6 +24,8 @@ and the answer are. « Refused » means `Err(())`.
 | `parse_with_length_opts` | `cJSON_ParseWithLengthOpts`, with all it calls (`skip_utf8_bom`, `buffer_skip_whitespace`, `parse_value` and all that calls) | two bytes, low byte first, the room, counted in allocations (the tree of items, below), then one byte, `require_null_terminated` (0: false; any other value: true), then the text: `value` points at its first byte and `buffer_length` is its length, the count of bytes that follow these three (zero bytes among them too; 0 when none) (fewer than three bytes: refused) | one byte, 1 when the original returns an item and 0 when it returns `NULL`; then where it leaves `*return_parse_end`, as its distance from `value` (two bytes, low byte first); then, when it returns an item, that item in the tree's form (below); refused when that answer is longer than `6 × (input length) + 16` bytes (the buffer the leaf answers in) |
 | `compare` | `cJSON_Compare`, with all it calls (`compare_double`, `get_object_item`, `case_insensitive_strcmp`) | one byte, `case_sensitive` (0: false; any other value: true), then the item `a` in the tree's form (below), then the item `b` in the same form, or nothing: then `b` is `a` itself (the original is given the same pointer twice); refused when an item is cut short, when a text in them holds a zero byte, or when bytes follow `b` (fewer than two bytes: refused) | one byte: 1 when the original returns true, else 0 |
 | `duplicate` | `cJSON_Duplicate`, with all it calls (`cJSON_Duplicate_rec`, `cJSON_New_Item`, `cJSON_strdup`) | two bytes, low byte first, the room, counted in allocations (the tree of items, below), then one byte, `recurse` (0: false; any other value: true), then one item in the tree's form (below), named: its name (a text) right after its type byte, as a child of an object is written; refused when the item is cut short, when a text in it holds a zero byte, or when bytes follow it (fewer than four bytes: refused) | the copy the original returns, in the same form, named likewise; refused when the original fails (it returns `NULL`) |
+| `get_object_item` | `get_object_item`, as `cJSON_GetObjectItemCaseSensitive` and `cJSON_GetObjectItem` call it, with `case_insensitive_strcmp` | one byte, `case_sensitive` (0: false; any other value: true), then the name sought, a text (the tree of items, below: its length, two bytes, low byte first, 65535 for `NULL`, then its bytes), then one item in the tree's form (below); refused when the name or the item is cut short, when a text holds a zero byte, or when bytes follow the item (fewer than four bytes: refused) | one byte, 1 when the original returns an item, then that item in the tree's form, named (its name right after its type byte, as a child of an object is written): its bytes as they lie in the input; 0 alone when it returns `NULL` |
+| `get_array_item` | `cJSON_GetArrayItem`, with `get_array_item` | four bytes, the index (low byte first, as a 32-bit two's complement), then one item in the tree's form (below); refused when the item is cut short, when a text in it holds a zero byte, or when bytes follow it (fewer than five bytes: refused) | one byte, 1 when the original returns an item, then that item in the tree's form, named when the item given is an object: its bytes as they lie in the input; 0 alone when it returns `NULL` |
 
 ## The leaves that allocate their result
 
@@ -143,6 +145,22 @@ copied whatever its type; the form holds them for a Number alone. A case of 3072
 never `CJSON_CIRCULAR_LIMIT` (10000) deep, and the copy has no other limit (`CJSON_NESTING_LIMIT` is the parser's and
 the printer's, not this function's). So no case tells a leaf that stops anywhere deeper than about 1021 levels from
 the original.
+
+For `get_object_item` and `get_array_item`, the driver builds the item as for `print_value` (every field the form does
+not hold is zero, or `NULL`; a child of an object has its name, a child of an array has none) and calls the original
+on it. Both read the item's own children alone, never theirs, whatever the item's type: an item that is neither an
+array nor an object has no children, and an object's children are counted as an array's. `get_object_item`, with
+`case_sensitive`, passes over each child whose name differs from the one sought (`strcmp`), and stops, finding nothing,
+at the first child whose name is `NULL`; without it, it passes over each child whose name differs by
+`case_insensitive_strcmp`, which lowers the letters `A` to `Z` alone, as the C library's `tolower` does in the C locale
+(`é` and `É` differ, in UTF-8 as in Latin-1, and so do `@` and `` ` ``), and which passes over a `NULL` name too. It
+answers the first child it does not pass over. A `NULL` name sought finds nothing; so does any name among the
+children of an array, whose names are all `NULL`. `cJSON_GetArrayItem` finds nothing for a negative index; else it
+answers the child at that index, counted from 0 (`child`, then each `next`), and nothing when there are not that many
+children. The item answered is a part of the form given, and so are its bytes: a leaf may answer them as they lie
+there. A leaf that goes down one call for each array or object nested in another goes about 1020 calls deep in their
+cases: each such call must keep its own locals well under 8 KB. Each of these leaves is built alone: it may copy what
+it needs of the accepted leaves (`strcasecmp` for `get_object_item`); it cannot call them.
 
 `print_value`, `print_array` and `print_object` call one another, and `print_number` and `print_string_ptr`; a leaf
 is built alone (`port/src/lib.rs`), so this one is the whole printer: its file holds all the code it runs. It may
