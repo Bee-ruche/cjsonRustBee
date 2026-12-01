@@ -26,6 +26,8 @@ and the answer are. « Refused » means `Err(())`.
 | `duplicate` | `cJSON_Duplicate`, with all it calls (`cJSON_Duplicate_rec`, `cJSON_New_Item`, `cJSON_strdup`) | two bytes, low byte first, the room, counted in allocations (the tree of items, below), then one byte, `recurse` (0: false; any other value: true), then one item in the tree's form (below), named: its name (a text) right after its type byte, as a child of an object is written; refused when the item is cut short, when a text in it holds a zero byte, or when bytes follow it (fewer than four bytes: refused) | the copy the original returns, in the same form, named likewise; refused when the original fails (it returns `NULL`) |
 | `get_object_item` | `get_object_item`, as `cJSON_GetObjectItemCaseSensitive` and `cJSON_GetObjectItem` call it, with `case_insensitive_strcmp` | one byte, `case_sensitive` (0: false; any other value: true), then the name sought, a text (the tree of items, below: its length, two bytes, low byte first, 65535 for `NULL`, then its bytes), then one item in the tree's form (below); refused when the name or the item is cut short, when a text holds a zero byte, or when bytes follow the item (fewer than four bytes: refused) | one byte, 1 when the original returns an item, then that item in the tree's form, named (its name right after its type byte, as a child of an object is written): its bytes as they lie in the input; 0 alone when it returns `NULL` |
 | `get_array_item` | `cJSON_GetArrayItem`, with `get_array_item` | four bytes, the index (low byte first, as a 32-bit two's complement), then one item in the tree's form (below); refused when the item is cut short, when a text in it holds a zero byte, or when bytes follow it (fewer than five bytes: refused) | one byte, 1 when the original returns an item, then that item in the tree's form, named when the item given is an object: its bytes as they lie in the input; 0 alone when it returns `NULL` |
+| `print` | `print`, as `cJSON_Print` and `cJSON_PrintUnformatted` call it, with all it calls (`print_value` and all that calls, `ensure`, `update_offset`) | two bytes, low byte first, the room, in bytes (the whole print, below), then one byte, `format` (0: `cJSON_PrintUnformatted`; any other value: `cJSON_Print`), then one item in the tree's form (below); refused when the item is cut short, when a text in it holds a zero byte, or when bytes follow it (fewer than four bytes: refused) | one byte, the count of blocks the original asked its allocator for, then the size of each, in the order asked (two bytes each, low byte first), then the text it returns, without its zero; refused when the original fails (it returns `NULL`), and when that answer is longer than `6 × (input length) + 16` bytes (the buffer the leaf answers in) |
+| `print_buffered` | `cJSON_PrintBuffered`, with all it calls (`print_value` and all that calls, `ensure`) | two bytes, low byte first, the room, in bytes (the whole print, below), then two bytes, low byte first, `prebuffer`, then one byte, `fmt` (0: false; any other value: true), then one item in the tree's form (below); refused when the item is cut short, when a text in it holds a zero byte, or when bytes follow it (fewer than six bytes: refused) | as for `print`: the count of blocks asked, their sizes, then the text without its zero; refused when the original fails (it returns `NULL`), and when that answer is longer than `6 × (input length) + 16` bytes |
 
 ## The leaves that allocate their result
 
@@ -162,6 +164,24 @@ there. A leaf that goes down one call for each array or object nested in another
 cases: each such call must keep its own locals well under 8 KB. Each of these leaves is built alone: it may copy what
 it needs of the accepted leaves (`strcasecmp` for `get_object_item`); it cannot call them.
 
+For `print` and `print_buffered`, the whole print, the driver builds the item as for `print_value`, and makes its own
+allocator cJSON's for the call (`cJSON_InitHooks`, with `free` to free: with an allocator other than `malloc`, the
+original does not use `realloc`). That allocator writes down the size of each block asked, and gives a zeroed block
+of exactly that size when it is at most the room, failing (returning `NULL`) above it; a block of 0 bytes is given too.
+The original asks for these blocks and no others. `print` asks first for 256 bytes (its `default_buffer_size`), and
+`cJSON_PrintBuffered` for `prebuffer` bytes. Then, as it prints, each time `ensure` is asked for more than the block
+holds (`ensure` counts the bytes asked, the offset, and one more, and wants that count at most the block's length),
+it asks for a new block of twice that count, copies what it printed into it and frees the old one. Last, `print` asks
+for a block of the text's length and one more, copies the text and its zero into it and frees the one it printed in;
+`cJSON_PrintBuffered` returns the block it printed in, as it is. When a block is refused, the original frees what it
+holds and fails: the leaf refuses. On success, every size asked is at most the room, so at most 65535: the answer
+holds them all, in order. The original fails, too, wherever `print_value` fails (its line above: a type that is none
+of the seven, a Raw whose `valuestring` is `NULL`, an array or an object entered at the depth 1000). The text may be
+long: formatted, each level of objects nested in one another puts one tab more on each of its lines, so the text
+grows as the square of the depth. An answer longer than the buffer the leaf answers in is refused. Each of these two
+leaves is built alone, so its file holds all the code it runs: it may copy what it needs of the accepted leaf
+`print_value` (its file on the branch `hive`), and goes 1000 calls deep where that one does; it cannot call it.
+
 `print_value`, `print_array` and `print_object` call one another, and `print_number` and `print_string_ptr`; a leaf
 is built alone (`port/src/lib.rs`), so this one is the whole printer: its file holds all the code it runs. It may
 copy what it needs of the accepted leaves `print_number` and `print_string` (their files under `port/src/` on the
@@ -222,7 +242,7 @@ leaf before it is published: one that is right by a trick is removed.
 ## The buffer
 
 The output buffer a leaf is given is zeroed and holds `6 × (input length) + 16` bytes: more than any right answer,
-but for a success of `parse_value` or of `parse_with_length_opts`, which can be longer and is then refused (their
+but for a success of `parse_value`, of `parse_with_length_opts`, of `print` or of `print_buffered`, which can be longer and is then refused (their
 lines, above).
 A leaf is a function of its input alone: the same input, the same answer, whatever was asked before.
 

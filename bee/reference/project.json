@@ -250,6 +250,30 @@
       "case_bytes": 3072,
       "answer_bytes": 3073,
       "refuses": true
+    },
+    "print": {
+      "files": [
+        "port/src/print.rs"
+      ],
+      "blank": [
+        "port/blank.rs"
+      ],
+      "cases": 3000,
+      "case_bytes": 3072,
+      "answer_bytes": 18448,
+      "refuses": true
+    },
+    "print_buffered": {
+      "files": [
+        "port/src/print_buffered.rs"
+      ],
+      "blank": [
+        "port/blank.rs"
+      ],
+      "cases": 3000,
+      "case_bytes": 3072,
+      "answer_bytes": 18448,
+      "refuses": true
     }
   },
   "variants": 3,

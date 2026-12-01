@@ -685,6 +685,99 @@ static int leaf_get_array_item(const unsigned char *in, size_t n, unsigned char 
     return status;
 }
 
+/* The whole print: cJSON_Print (the format byte not 0) or cJSON_PrintUnformatted (0), and cJSON_PrintBuffered, given the
+   tree built as for the printer. For the call the driver makes its own allocator cJSON's (cJSON_InitHooks: with an
+   allocator other than malloc, the original does not use realloc, and copies into each new block): it gives a zeroed
+   block of exactly the size asked when that size is at most the room (two bytes, low byte first), fails above it, and
+   writes down each size asked. The answer: the count of blocks asked (one byte), the size of each (two bytes, low byte
+   first: on success each is at most the room), then the text without its zero; refused where the original fails (it
+   returns NULL), and when that answer would not fit the answer's buffer. */
+static size_t sizes[64], logged;
+
+static void *logged_allocate(size_t size)
+{
+    if (logged < sizeof sizes / sizeof *sizes)
+        sizes[logged] = size;
+    logged++;
+    return size <= room ? calloc(size ? size : 1, 1) : NULL;
+}
+
+static void logged_hooks(size_t given)
+{
+    cJSON_Hooks hooks;
+    hooks.malloc_fn = logged_allocate;
+    hooks.free_fn = free;
+    room = given, logged = 0;
+    cJSON_InitHooks(&hooks);
+}
+
+static int answer_printed(char *printed, unsigned char *out, size_t cap, size_t *len)
+{
+    size_t length, block, i;
+    if (printed == NULL)
+        return 1; /* the original fails */
+    if (logged == 0 || logged > sizeof sizes / sizeof *sizes)
+        exit(4); /* never: it asks for one block at least, and for a few more only as the text doubles */
+    block = sizes[logged - 1];
+    length = strnlen(printed, block ? block : 1);
+    if (length >= (block ? block : 1))
+        exit(4); /* never: the text and its zero lie within the last block asked, the one returned */
+    for (i = length; i < block; i++)
+        if (printed[i])
+            exit(4); /* never: nothing is written after the zero */
+    if (1 + 2 * logged + length > cap) {
+        free(printed);
+        return 1; /* the answer would not fit the answer's buffer */
+    }
+    out[0] = (unsigned char)logged;
+    for (i = 0; i < logged; i++)
+        put_le(out + 1 + 2 * i, sizes[i], 2);
+    memcpy(out + 1 + 2 * logged, printed, length);
+    *len = 1 + 2 * logged + length;
+    free(printed);
+    return 0;
+}
+
+static int leaf_print(const unsigned char *in, size_t n, unsigned char *out, size_t cap, size_t *len)
+{
+    reader r;
+    cJSON *root = NULL;
+    char *printed;
+    if (n < 3)
+        return 1; /* no room or no format */
+    r.at = in + 3;
+    r.end = in + n;
+    if (read_item(&r, 0, &root) || r.at != r.end) {
+        cJSON_Delete(root);
+        return 1; /* the item cut short, a text with a zero byte, or bytes after the item */
+    }
+    logged_hooks(offset_at(in));
+    printed = in[2] ? cJSON_Print(root) : cJSON_PrintUnformatted(root);
+    cJSON_InitHooks(NULL);
+    cJSON_Delete(root);
+    return answer_printed(printed, out, cap, len);
+}
+
+static int leaf_print_buffered(const unsigned char *in, size_t n, unsigned char *out, size_t cap, size_t *len)
+{
+    reader r;
+    cJSON *root = NULL;
+    char *printed;
+    if (n < 5)
+        return 1; /* no room, no prebuffer or no format */
+    r.at = in + 5;
+    r.end = in + n;
+    if (read_item(&r, 0, &root) || r.at != r.end) {
+        cJSON_Delete(root);
+        return 1; /* the item cut short, a text with a zero byte, or bytes after the item */
+    }
+    logged_hooks(offset_at(in));
+    printed = cJSON_PrintBuffered(root, (int)offset_at(in + 2), (cJSON_bool)in[4]);
+    cJSON_InitHooks(NULL);
+    cJSON_Delete(root);
+    return answer_printed(printed, out, cap, len);
+}
+
 static unsigned long u32_at(const unsigned char *p) { return p[0] | (p[1] << 8) | (p[2] << 16) | ((unsigned long)p[3] << 24); }
 
 static void put_u32(FILE *f, unsigned long v)
@@ -702,7 +795,8 @@ int main(int argc, char **argv)
         {"buffer_skip_whitespace", leaf_buffer_skip_whitespace}, {"skip_utf8_bom", leaf_skip_utf8_bom}, {"update_offset", leaf_update_offset},
         {"parse_string", leaf_parse_string}, {"strdup", leaf_strdup}, {"print_value", leaf_print_value}, {"parse_value", leaf_parse_value},
         {"parse_with_length_opts", leaf_parse_with_length_opts}, {"compare", leaf_compare}, {"duplicate", leaf_duplicate},
-        {"get_object_item", leaf_get_object_item}, {"get_array_item", leaf_get_array_item}};
+        {"get_object_item", leaf_get_object_item}, {"get_array_item", leaf_get_array_item}, {"print", leaf_print},
+        {"print_buffered", leaf_print_buffered}};
     leaf_function leaf = NULL;
     FILE *in, *out;
     unsigned char *cases;
