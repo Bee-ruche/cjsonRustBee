@@ -3598,10 +3598,10 @@ static int special(text *t, const char *leaf, size_t number)
         k -= 3;
         /* (after the first reading) 1000 arrays nested, holding [], [true], {} or {"k": true} at the depth 1000 (refused:
            a container entered there), formatted and not; arrays nested 200, 255, 256, 257 and 500 deep around a
-           formatted object (its tabs pass 255); Strings of 1400 to 3050 control bytes, each written as six (texts of 8
+           formatted object (from 255 on, its tabs pass 255); Strings of 1400 to 3050 control bytes, each written as six (texts of 8
            to 18 kB: print asks 256, twice the first count, the copy), at the room 65535, at that block and one byte below it, and for
            print_buffered with the prebuffers 0, the count and one below it; arrays of eight such Strings (growths past
-           8 kB); 300 nulls in an array and 300 children of an object, printed, both formats; every format byte from 2 to
+           8 kB); 300 nulls and falses in an array and 300 children of an object, printed, both formats; every format byte from 2 to
            255; the prebuffer 65535 at the rooms 65535 and 65534 */
         if (k < 8) {
             static const char *inner[] = {"[]", "[t]", "{}", "{kt}"};
@@ -3667,12 +3667,12 @@ static int special(text *t, const char *leaf, size_t number)
             return 1;
         }
         k -= 4;
-        if (k < 8) {                                                 /* {"k": a String of 243 to 246 bytes}, formatted: before the */
-            put_two(t, 65535);                                       /* closing newline the offset is 253 to 256, so its */
-            if (buffered)                                            /* ensure(2) lands on the first block's end (256) */
+        if (k < 8) {                                                 /* {"k": a String of 241 to 248 bytes}, formatted: the String's */
+            put_two(t, 65535);                                       /* own ensure, the closing newline's, then the closing brace's */
+            if (buffered)                                            /* cross the first block's end (256) in turn */
                 put_two(t, 256);
-            put(t, 1), put(t, 64), put_two(t, 1), put(t, 16), put_two(t, 1), put(t, 'k'), put_two(t, 243 + k % 4);
-            for (n = 0; n < 243 + k % 4; n++)
+            put(t, 1), put(t, 64), put_two(t, 1), put(t, 16), put_two(t, 1), put(t, 'k'), put_two(t, 241 + k);
+            for (n = 0; n < 241 + k; n++)
                 put(t, 'a' + (int)(n % 26));
             return 1;
         }
