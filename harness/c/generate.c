@@ -10,8 +10,8 @@
      buffer around the least length the printer takes, JSON texts with the room around the allocations the parser
      asks for, pairs of trees, the second the first given again, copied, or copied and changed where the comparison
      turns, trees with the room around the allocations their copy asks for, objects whose children's names differ only
-     in a letter's case and arrays of more than 255 children, with the name or the index looked up in them), and the
-     longest answers on purpose too (a text kept whole, a text whose every byte is written as six, two texts of unequal
+     in a letter's case and arrays of more than 255 children, with the name or the index looked up in them, and the
+     whole print's trees with the room around the blocks it asks for), and the longest answers on purpose too (a text kept whole, a text whose every byte is written as six, two texts of unequal
      lengths up to the bound).
    The order is drawn too. A wrong leaf that is accepted names a path these cases do not reach: add the case here. */
 #include <float.h>
