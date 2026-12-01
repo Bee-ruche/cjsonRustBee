@@ -226,6 +226,30 @@
       "case_bytes": 3072,
       "answer_bytes": 18448,
       "refuses": true
+    },
+    "get_object_item": {
+      "files": [
+        "port/src/get_object_item.rs"
+      ],
+      "blank": [
+        "port/blank.rs"
+      ],
+      "cases": 4000,
+      "case_bytes": 3072,
+      "answer_bytes": 3073,
+      "refuses": true
+    },
+    "get_array_item": {
+      "files": [
+        "port/src/get_array_item.rs"
+      ],
+      "blank": [
+        "port/blank.rs"
+      ],
+      "cases": 4000,
+      "case_bytes": 3072,
+      "answer_bytes": 3073,
+      "refuses": true
     }
   },
   "variants": 3,

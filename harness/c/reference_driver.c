@@ -629,6 +629,62 @@ static int leaf_duplicate(const unsigned char *in, size_t n, unsigned char *out,
     return 0;
 }
 
+/* The lookups: the item built as for the printer, then cJSON_GetObjectItemCaseSensitive or cJSON_GetObjectItem (the flag
+   case_sensitive, any byte), given the name (a text, NULL too: the original then finds nothing), or cJSON_GetArrayItem,
+   given the index (four bytes, low byte first, a 32-bit two's complement). The answer: one byte, 1 when the original
+   returns an item, then that item in the tree's form, named when the item given is an object (as it lies in the form
+   given: the item found is a part of it); 0 alone when it returns NULL. */
+static int answer_found(const cJSON *parent, const cJSON *found, unsigned char *out, size_t cap, size_t *len)
+{
+    writer w;
+    w.out = out, w.cap = cap, w.at = 0;
+    if (write_byte(&w, found ? 1 : 0) || (found && write_item(&w, found, parent->type == cJSON_Object)))
+        exit(4); /* never: the answer is one byte more than a part of the input */
+    *len = w.at;
+    return 0;
+}
+
+static int leaf_get_object_item(const unsigned char *in, size_t n, unsigned char *out, size_t cap, size_t *len)
+{
+    reader r;
+    char *name = NULL;
+    cJSON *item = NULL;
+    int status;
+    if (n < 1)
+        return 1; /* no flag */
+    r.at = in + 1;
+    r.end = in + n;
+    if (read_text(&r, &name) || read_item(&r, 0, &item) || r.at != r.end) {
+        free(name);
+        cJSON_Delete(item);
+        return 1; /* the name or the item cut short, a text with a zero byte, or bytes after the item */
+    }
+    status = answer_found(item, get_object_item(item, name, (cJSON_bool)in[0]), out, cap, len);
+    free(name);
+    cJSON_Delete(item);
+    return status;
+}
+
+static int leaf_get_array_item(const unsigned char *in, size_t n, unsigned char *out, size_t cap, size_t *len)
+{
+    reader r;
+    cJSON *item = NULL;
+    unsigned index;
+    int status;
+    if (n < 4)
+        return 1; /* no index */
+    r.at = in + 4;
+    r.end = in + n;
+    if (read_item(&r, 0, &item) || r.at != r.end) {
+        cJSON_Delete(item);
+        return 1; /* the item cut short, a text with a zero byte, or bytes after it */
+    }
+    index = in[0] | in[1] << 8 | in[2] << 16 | (unsigned)in[3] << 24;
+    status = answer_found(item, cJSON_GetArrayItem(item, index <= INT_MAX ? (int)index : -(int)~index - 1), out, cap, len);
+    cJSON_Delete(item);
+    return status;
+}
+
 static unsigned long u32_at(const unsigned char *p) { return p[0] | (p[1] << 8) | (p[2] << 16) | ((unsigned long)p[3] << 24); }
 
 static void put_u32(FILE *f, unsigned long v)
@@ -645,7 +701,8 @@ int main(int argc, char **argv)
         {"parse_number", leaf_parse_number}, {"compare_double", leaf_compare_double}, {"print_number", leaf_print_number},
         {"buffer_skip_whitespace", leaf_buffer_skip_whitespace}, {"skip_utf8_bom", leaf_skip_utf8_bom}, {"update_offset", leaf_update_offset},
         {"parse_string", leaf_parse_string}, {"strdup", leaf_strdup}, {"print_value", leaf_print_value}, {"parse_value", leaf_parse_value},
-        {"parse_with_length_opts", leaf_parse_with_length_opts}, {"compare", leaf_compare}, {"duplicate", leaf_duplicate}};
+        {"parse_with_length_opts", leaf_parse_with_length_opts}, {"compare", leaf_compare}, {"duplicate", leaf_duplicate},
+        {"get_object_item", leaf_get_object_item}, {"get_array_item", leaf_get_array_item}};
     leaf_function leaf = NULL;
     FILE *in, *out;
     unsigned char *cases;

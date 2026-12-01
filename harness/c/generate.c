@@ -9,8 +9,10 @@
      control characters, zero bytes where a leaf refuses them, trees of every kind of item, nested deep, with a
      buffer around the least length the printer takes, JSON texts with the room around the allocations the parser
      asks for, pairs of trees, the second the first given again, copied, or copied and changed where the comparison
-     turns, trees with the room around the allocations their copy asks for), and the longest answers on purpose too
-     (a text kept whole, a text whose every byte is written as six, two texts of unequal lengths up to the bound).
+     turns, trees with the room around the allocations their copy asks for, objects whose children's names differ only
+     in a letter's case and arrays of more than 255 children, with the name or the index looked up in them), and the
+     longest answers on purpose too (a text kept whole, a text whose every byte is written as six, two texts of unequal
+     lengths up to the bound).
    The order is drawn too. A wrong leaf that is accepted names a path these cases do not reach: add the case here. */
 #include <float.h>
 #include <stdio.h>
@@ -1860,6 +1862,164 @@ static void parse_with_length_opts_case(text *t)
         put(t, content.bytes[i]);
 }
 
+/* The lookups' cases: a tree, mostly an object for get_object_item and mostly an array for get_array_item (or an item of
+   any other kind), its children drawn as the comparison's are (names from a few that differ only in a letter's case, in
+   a byte above 127, or as « @ » and « ` » do; every type byte; children nested deep now and then), up to 1600 of them;
+   and what is looked up. For get_object_item, the flag case_sensitive and a name: often a child's (the first child's,
+   the last's, any: a name given twice finds the first, a NULL name stops the lookup with its case), a grandchild's (not
+   found: the lookup reads one level), one of them changed so that it is equal only without case, or never, one of the
+   few, NULL, or any bytes. For get_array_item, an index around the count of children (the count itself and beyond find
+   nothing), negative, or the count of children plus 256 or 65536 times a few (a leaf that keeps the index in a byte or
+   in two bytes finds a child there). Now and then the form is cut short, a byte follows it, or a byte is changed. */
+static void lookup_tree(text *t, int type, size_t most, size_t wanted)   /* most: at least 3; wanted: 0, drawn here */
+{
+    size_t at, count, left, share, before, least = type == 64 ? 3 : 1;
+    if (type != 32 && type != 64) {
+        compare_item(t, 0, most);
+        return;
+    }
+    put(t, type);
+    at = t->length;
+    put_two(t, 0);
+    left = most - 3;
+    if (wanted == 0)
+        wanted = below(3) ? below(6) : below(3) ? below(40) : below(2) ? below(400) : below(1600);
+    for (count = 0; count < wanted && left >= least; count++) {
+        share = count + 1 == wanted ? left : below(3) || left < 2 * least * (wanted - count) ? least + below(4 * least) : least + below(left - least + 1);
+        if (share > left)
+            share = left;
+        before = t->length;
+        compare_item(t, type == 64, share);
+        left -= t->length - before;
+    }
+    set_two(t, at, count);
+}
+
+/* the names (each a text: its two bytes of length first) of the children of the object at p, its type byte; with
+   `deeper`, those of its children's children instead (of the children that are objects); `most` of them at most */
+static size_t child_names(const unsigned char *p, const unsigned char *end, int deeper, const unsigned char **names, size_t most)
+{
+    const unsigned char *c, *g, *at;
+    size_t count, i, j, found = 0;
+    if (end - p < 3 || *p != 64)
+        return 0;
+    count = two_at(p + 1), c = p + 3;
+    for (i = 0; i < count && c && c < end && found < most; i++, c = item_end(c, end, 1)) {
+        if (!deeper) {
+            names[found++] = c + 1;
+            continue;
+        }
+        if (*c != 64)
+            continue;
+        at = payload(c, 1);
+        for (j = 0, g = at + 2; j < two_at(at) && g && g < end && found < most; j++, g = item_end(g, end, 1))
+            names[found++] = g + 1;
+    }
+    return found;
+}
+
+static void lookup_spoil(text *t, size_t from)                       /* from: where the item starts */
+{
+    switch (below(40)) {
+    case 0: t->length = below(t->length + 1); break;                 /* cut short: refused */
+    case 1: put(t, (int)below(256)); break;                          /* a byte after it: refused */
+    case 2: if (t->length > from) t->bytes[from + below(t->length - from)] = (unsigned char)below(256); break;   /* anything */
+    default: break;
+    }
+}
+
+static void get_object_item_case(text *t)
+{
+    static text tree, name;
+    static const unsigned char *names[1600];
+    const unsigned char *s, *end;
+    size_t most, n, pick, from;
+    int type;
+    tree.length = 0, name.length = 0;
+    pick = below(100);
+    type = pick < 80 ? 64 : pick < 88 ? 32 : 0;
+    most = below(4) ? 3 + below(96) : below(3) ? 3 + below(600) : 3 + below(LONGEST - 72);
+    if (below(8) == 0) {                                             /* many children, their names mostly distinct, one beyond the 256th sought */
+        size_t count = 257 + below(199), i;
+        put(&tree, 64), put_two(&tree, count);
+        for (i = 0; i < count; i++) {
+            put(&tree, 1 << below(3)), put_two(&tree, 3);
+            put(&tree, (below(2) ? 'a' : 'A') + (int)below(26)), put(&tree, (below(2) ? 'a' : 'A') + (int)below(26)), put(&tree, '0' + (int)(i % 10));
+        }
+        end = tree.bytes + tree.length;
+        n = child_names(tree.bytes, end, 0, names, 1600);
+        s = names[256 + below(n - 256)];
+        put_span(&name, s, text_end(s, end, 0));
+        if (below(3) == 0)
+            change_text(&name, 0, 1);
+        pick = 20;
+    } else {
+        chaining = below(16) == 0;
+        lookup_tree(&tree, type, most, 0);
+        chaining = 0;
+        end = tree.bytes + tree.length;
+        pick = below(20);
+    }
+    if (pick < 9 && (n = child_names(tree.bytes, end, 0, names, 1600)) > 0) {
+        s = names[below(3) == 0 ? 0 : below(3) == 0 ? n - 1 : below(n)];
+        put_span(&name, s, text_end(s, end, 0));
+        if (pick >= 6)
+            change_text(&name, 0, pick == 6);                        /* (6: a letter's case alone, where it has one) */
+    } else if (pick < 12 && (n = child_names(tree.bytes, end, 1, names, 1600)) > 0) {
+        s = names[below(n)];
+        put_span(&name, s, text_end(s, end, 0));
+    } else if (pick < 17) {
+        const char *few = NAMES[below(sizeof NAMES / sizeof *NAMES)];
+        put_two(&name, strlen(few));
+        puts_in(&name, few);
+    } else if (pick < 18) {
+        put_two(&name, NOT_A_TEXT);
+    } else if (pick < 20) {
+        compare_text(&name, 2 + below(64));
+    }
+    if (1 + name.length + tree.length > LONGEST) {                  /* (a long name copied from a long tree: « k » instead) */
+        name.length = 0;
+        put_two(&name, 1), put(&name, 'k');
+    }
+    put(t, below(2) ? 0 : below(8) ? 1 : 2 + (int)below(254));
+    put_span(t, name.bytes, name.bytes + name.length);
+    from = t->length;
+    put_span(t, tree.bytes, end);
+    lookup_spoil(t, from);
+}
+
+static void get_array_item_case(text *t)
+{
+    static text tree;
+    size_t most, count = 0, pick = below(100);
+    unsigned index;
+    int type = pick < 70 ? 32 : pick < 88 ? 64 : 0;
+    tree.length = 0;
+    most = below(4) ? 3 + below(96) : below(3) ? 3 + below(600) : 3 + below(LONGEST - 8);
+    chaining = below(16) == 0;
+    if (below(6) == 0)                                               /* many children: 256 to 1555 */
+        lookup_tree(&tree, below(4) ? 32 : 64, LONGEST - 8, 256 + below(1300));
+    else
+        lookup_tree(&tree, type, most, 0);
+    chaining = 0;
+    if (tree.length >= 3 && (tree.bytes[0] == 32 || tree.bytes[0] == 64))
+        count = two_at(tree.bytes + 1);
+    switch (below(14)) {
+    case 0: index = (unsigned)count; break;
+    case 1: index = (unsigned)count + 1; break;
+    case 2: index = count ? (unsigned)count - 1 : 0; break;
+    case 3: index = 0; break;
+    case 4: index = below(2) ? 0xFFFFFFFFu : below(2) ? 0x80000000u : below(2) ? 0x7FFFFFFFu : 0xFFFFFFFFu - (unsigned)below(300); break;
+    case 5: index = (below(2) ? 256u : 65536u) * (1 + (unsigned)below(3)) + (unsigned)below(count + 1); break;
+    case 6: index = (unsigned)next(); break;
+    case 7: case 8: index = count > 256 ? 256 + (unsigned)below(count - 256) : (unsigned)below(count + 1); break;
+    default: index = count ? (unsigned)below(count) : 0; break;
+    }
+    put_int(t, index);
+    put_span(t, tree.bytes, tree.bytes + tree.length);
+    lookup_spoil(t, 4);
+}
+
 /* compare_double's fixed pairs, a then b, as patterns. The original says equal when |a - b| <= max(|a|, |b|)·DBL_EPSILON:
    around 1 and 2, the pairs a unit in the last place inside that bound, outside it, and on it (<=, not <); the
    infinities (an infinity is equal to every finite double and to the other infinity, not to itself: inf - inf is NaN);
@@ -2912,7 +3072,7 @@ static int special(text *t, const char *leaf, size_t number)
                 put(t, 0);
             return 1;
         }
-    } else {
+    } else if (!strcmp(leaf, "strcasecmp")) {
         /* two texts of 31 bytes: equal but for their case (0); then differing at their last byte only, both ways;
            then one a prefix of the other; then the shapes that are refused */
         static const char last[][2] = {{0, 0}, {'b', 'c'}, {'c', 'b'}, {'B', 'c'}, {'[', 'a'}};
@@ -2942,6 +3102,149 @@ static int special(text *t, const char *leaf, size_t number)
         if (number == 18) { for (i = 0; i < 62; i++) put(t, 'A' + (int)(i % 26)); put(t, 0); put(t, 0); return 1; }
         if (number == 19) { put(t, 0); for (i = 0; i < 62; i++) put(t, 'A' + (int)(i % 26)); put(t, 0); return 1; }
         if (number == 20) { for (i = 0; i < 33; i++) put(t, 'a'); put(t, 0); for (i = 0; i < 29; i++) put(t, 'A'); put(t, 0); return 1; }
+    } else if (!strcmp(leaf, "get_object_item")) {
+        /* each small tree (written as for the comparison: names k, K, e (""), @, `, a (ab), A (AB), b (aB), u (é in UTF-8),
+           U (É), p (É in Latin-1), P (é), _ (NULL)), looked up by each of these names, NULL too, with case_sensitive 0
+           and 1: no child, one child of each name, a NULL name before the one sought (the lookup with case stops there;
+           without, it passes over it), a name given twice (the first is found), names that differ only in a letter's
+           case, in a byte above 127 (never equal), as « @ » and « ` » (never equal); a name only a grandchild holds (not
+           found); an array, its children unnamed (never found); items that are no object; then the flag as bytes other
+           than 1; 600 children named « a » but the one at 300, sought; 300 children of distinct names, the last sought;
+           names of 900 bytes that differ only at their last byte; names that are a prefix of the one sought, or longer;
+           forms refused */
+        static const char *trees[] = {"{}", "{kn}", "{Kn}", "{_n}", "{_nkn}", "{_nKn}", "{knkt}", "{Ktkn}", "{en}", "{_nen}",
+                                      "{un}", "{Un}", "{pn}", "{Pn}", "{@n}", "{`n}", "{an}", "{An}", "{bn}", "{anAtbf}",
+                                      "{k{kn}}", "{a{kn}}", "{a[n]kt}", "{k[s]}", "{ki}", "{kSKr}", "{kx}", "{kyKw}", "[n]",
+                                      "[{kn}]", "n", "s", "x", "i", "{a{k{kn}}Kt}", "{_[n]_{kn}Kt}"};
+        static const char *codes = "kKe@`aAbuUpP_";
+        static const int flags[] = {2, 128, 255};
+        size_t per = 2 * strlen(codes), k = number, n;
+        const char *p;
+        if (k < per * (sizeof trees / sizeof *trees)) {
+            char code = codes[k % per / 2];
+            const char *s = code == 'k' ? "k" : code == 'K' ? "K" : code == 'e' ? "" : code == '@' ? "@" : code == '`' ? "`"
+                          : code == 'a' ? "ab" : code == 'A' ? "AB" : code == 'b' ? "aB" : code == 'u' ? "\303\251"
+                          : code == 'U' ? "\303\211" : code == 'p' ? "\311" : code == 'P' ? "\351" : NULL;
+            put(t, (int)(k % 2));
+            if (s)
+                put_two(t, strlen(s)), puts_in(t, s);
+            else
+                put_two(t, NOT_A_TEXT);
+            p = trees[k / per], compare_fixed(t, &p, 0);
+            return 1;
+        }
+        k -= per * (sizeof trees / sizeof *trees);
+        if (k < 3) {                                                 /* case_sensitive as bytes other than 1: with case */
+            put(t, flags[k]), put_two(t, 1), put(t, 'k');
+            p = "{Knkt}", compare_fixed(t, &p, 0);
+            return 1;
+        }
+        k -= 3;
+        if (k < 2) {                                                 /* 600 children named « a », « K » at 300; « k » sought */
+            put(t, (int)k), put_two(t, 1), put(t, 'k');
+            put(t, 64), put_two(t, 600);
+            for (n = 0; n < 600; n++)
+                put(t, 4), put_two(t, 1), put(t, n == 300 ? 'K' : 'a');
+            return 1;
+        }
+        k -= 2;
+        if (k < 2) {                                                 /* 300 distinct names (two letters), the last sought */
+            put(t, (int)k), put_two(t, 2), put(t, 'a' + 299 / 26), put(t, 'a' + 299 % 26);
+            put(t, 64), put_two(t, 300);
+            for (n = 0; n < 300; n++)
+                put(t, 4), put_two(t, 2), put(t, 'a' + (int)(n / 26)), put(t, 'a' + (int)(n % 26));
+            return 1;
+        }
+        k -= 2;
+        if (k < 4) {                                                 /* names of 900 bytes: the first ends in « x », the second in « y » or « Y » */
+            put(t, (int)(k % 2)), put_two(t, 900);
+            for (n = 0; n < 899; n++) put(t, 'a' + (int)(n % 26));
+            put(t, 'y');
+            put(t, 64), put_two(t, 2);
+            for (n = 0; n < 2; n++) {
+                size_t i2;
+                put(t, n ? 2 : 1), put_two(t, 900);
+                for (i2 = 0; i2 < 899; i2++) put(t, 'a' + (int)(i2 % 26));
+                put(t, n ? (k < 2 ? 'y' : 'Y') : 'x');
+            }
+            return 1;
+        }
+        k -= 4;
+        if (k < 6) {                                                 /* « key » sought among « ke », « keyy », « KEY », « key » */
+            static const char *sought[] = {"key", "ke", "keyy"};
+            static const char *children[] = {"ke", "keyy", "KEY", "key"};
+            put(t, (int)(k % 2)), put_two(t, strlen(sought[k / 2])), puts_in(t, sought[k / 2]);
+            put(t, 64), put_two(t, 4);
+            for (n = 0; n < 4; n++) {                                /* true, then a number, by turns */
+                put(t, n % 2 ? 8 : 2), put_two(t, strlen(children[n])), puts_in(t, children[n]);
+                if (n % 2)
+                    put_bits(t, ONE), put_int(t, 1);
+            }
+            return 1;
+        }
+        k -= 6;
+        switch (k) {                                                 /* forms refused */
+        case 0: return 1;                                            /* the empty input */
+        case 1: put(t, 1); return 1;                                 /* no name */
+        case 2: put(t, 1); put(t, 1); return 1;                      /* the name's length cut short */
+        case 3: put(t, 1); put_two(t, 2); put(t, 'k'); return 1;     /* the name cut short */
+        case 4: put(t, 1); put_two(t, 1); put(t, 'k'); return 1;     /* no item */
+        case 5: put(t, 1); put_two(t, 2); put(t, 'k'); put(t, 0); p = "{kn}"; compare_fixed(t, &p, 0); return 1;   /* a zero byte in the name */
+        case 6: put(t, 0); put_two(t, 1); put(t, 'k'); p = "{kn}"; compare_fixed(t, &p, 0); put(t, 0); return 1;   /* a byte after the item */
+        case 7: put(t, 0); put_two(t, 1); put(t, 'k'); p = "{knkt}"; compare_fixed(t, &p, 0); t->length--; return 1;   /* the item cut short */
+        case 8: put(t, 0); put_two(t, NOT_A_TEXT); put(t, 64); put_two(t, 1); put(t, 4); put_two(t, 2); put(t, 'k'); put(t, 0); return 1;   /* a zero byte in a child's name */
+        default: break;
+        }
+    } else if (!strcmp(leaf, "get_array_item")) {
+        /* each small tree with the indexes -1 to 11, INT_MAX, INT_MIN and 256: arrays of every kind of item (a number's twelve
+           bytes, texts NULL and empty, Raws, every type byte with nothing more), arrays and objects in an array, an object
+           (its children are named, and found too), items that are neither (never found); then 1500 nulls, 230 numbers,
+           300 Strings and 700 children of an object, at their last index, one beyond, and 256 below the last; an array
+           nested 1000 deep, at 0; forms refused */
+        static const char *trees[] = {"[]", "[n]", "[nft]", "[isSErRzxyw]", "[[n]{kn}[]{}t]", "{knKtef}", "{k[n]K{kn}_s}", "n",
+                                      "s", "x", "[[[n]]]", "[RRRRs]", "{}", "[ijuvoONIm]", "[SSSSSSSSSSS]", "{_[]_{}_n}"};
+        size_t k = number, n, count;
+        const char *p;
+        if (k < 16 * (sizeof trees / sizeof *trees)) {
+            size_t j = k % 16;
+            put_int(t, j < 13 ? (unsigned)j - 1 : j == 13 ? 0x7FFFFFFFu : j == 14 ? 0x80000000u : 256u);
+            p = trees[k / 16], compare_fixed(t, &p, 0);
+            return 1;
+        }
+        k -= 16 * (sizeof trees / sizeof *trees);
+        if (k < 12) {
+            static const int kinds[] = {4, 8, 16, 64};
+            static const size_t counts[] = {1500, 230, 300, 700};
+            count = counts[k / 3];
+            put_int(t, k % 3 == 0 ? (unsigned)count - 1 : k % 3 == 1 ? (unsigned)count : (unsigned)count - 257);
+            put(t, kinds[k / 3] == 64 ? 64 : 32), put_two(t, count);
+            for (n = 0; n < count; n++)
+                switch (kinds[k / 3]) {
+                case 8: put(t, 8), put_bits(t, n % 2 ? ONE : TWO), put_int(t, (unsigned)n); break;
+                case 16: put(t, 16), put_two(t, 2), put(t, 'a' + (int)(n % 26)), put(t, 'b'); break;
+                case 64: put(t, 4), put_two(t, NOT_A_TEXT); break;
+                default: put(t, n % 3 ? 4 : 1 + (int)(n % 2)); break;
+                }
+            return 1;
+        }
+        k -= 12;
+        if (k < 2) {                                                 /* nested 1000 deep (and 1020, the most a case holds) */
+            put_int(t, 0);
+            for (n = 0; n < (k ? 1022u : 1000u); n++)
+                put(t, 32), put_two(t, 1);
+            put(t, 2);
+            return 1;
+        }
+        k -= 2;
+        switch (k) {                                                 /* forms refused */
+        case 0: return 1;
+        case 1: put(t, 0); put(t, 0); put(t, 0); return 1;           /* the index cut short */
+        case 2: put_int(t, 0); return 1;                             /* no item */
+        case 3: put_int(t, 0); p = "[nf]"; compare_fixed(t, &p, 0); put(t, 4); return 1;   /* a byte after the item */
+        case 4: put_int(t, 1); p = "[ns]"; compare_fixed(t, &p, 0); t->length--; return 1;   /* cut short */
+        case 5: put_int(t, 0); put(t, 32); put_two(t, 1); put(t, 16); put_two(t, 1); put(t, 0); return 1;   /* a zero byte in a text */
+        default: break;
+        }
     }
     return 0;
 }
@@ -3015,6 +3318,8 @@ int main(int argc, char **argv)
     else if (!strcmp(argv[1], "parse_with_length_opts")) draw = parse_with_length_opts_case, bound = 3072;
     else if (!strcmp(argv[1], "compare")) draw = compare_case, bound = 3072;
     else if (!strcmp(argv[1], "duplicate")) draw = duplicate_case, bound = 3072;
+    else if (!strcmp(argv[1], "get_object_item")) draw = get_object_item_case, bound = 3072;
+    else if (!strcmp(argv[1], "get_array_item")) draw = get_array_item_case, bound = 3072;
     else return 2;
     if (!fgets(seed, sizeof seed, stdin) || strlen(seed) < 32)
         return 2;
