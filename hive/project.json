@@ -23,6 +23,9 @@
  ],
  "backoff_hours": 0,
  "deal_hours": 4,
+ "trusted": {
+  "accounts": [{"account": 348572748, "roles": ["cut"]}]
+ },
  "members": {
   "only": [72140],
   "deals_per_day": 50
