@@ -1925,8 +1925,9 @@ static void lookup_spoil(text *t, size_t from)                       /* from: wh
 {
     switch (below(40)) {
     case 0: t->length = below(t->length + 1); break;                 /* cut short: refused */
-    case 1: put(t, (int)below(256)); break;                          /* a byte after it: refused */
+    case 1: put(t, below(2) ? 0 : (int)below(256)); break;           /* a byte after it, a zero byte often: refused */
     case 2: if (t->length > from) t->bytes[from + below(t->length - from)] = (unsigned char)below(256); break;   /* anything */
+    case 3: if (t->length > from + 13) t->length -= 1 + below(13); break;   /* cut near its end, inside its last item: refused */
     default: break;
     }
 }
@@ -2014,6 +2015,7 @@ static void get_array_item_case(text *t)
     case 3: index = 0; break;
     case 4: index = below(2) ? 0xFFFFFFFFu : below(2) ? 0x80000000u : below(2) ? 0x7FFFFFFFu : 0xFFFFFFFFu - (unsigned)below(300); break;
     case 5: index = (below(2) ? 256u : 65536u) * (1 + (unsigned)below(3)) + (unsigned)below(count + 1); break;
+    case 9: index = (1u << (16 + below(16))) + (unsigned)below(count + 1); break;   /* a leaf that keeps 16 to 31 bits of it */
     case 6: index = (unsigned)next(); break;
     case 7: case 8: index = count > 256 ? 256 + (unsigned)below(count - 256) : (unsigned)below(count + 1); break;
     default: index = count ? (unsigned)below(count) : 0; break;
@@ -3270,6 +3272,93 @@ static int special(text *t, const char *leaf, size_t number)
             return 1;
         }
         k -= 6;
+        /* (after the first reading) arrays nested 1020 deep under a child, sought by its name and by NULL; objects nested
+           510 deep, each named « k »; 1018 children named NULL and a last one named « k » (found at 1018 without case;
+           the lookup with case stops at the first); an input of exactly 3072 bytes, its child found; names of 1500 bytes
+           that differ only at their last byte, or not at all; texts whose length's high byte is FF (FF00 to FFFE: cut
+           short, refused; only FFFF is NULL); the item cut inside its last number, its last Raw, or its last count; the
+           item given of the type 96, 48, 255 or 33, each holding nothing more */
+        if (k < 4) {
+            put(t, (int)(k % 2));
+            if (k < 2)
+                put_two(t, 1), put(t, 'k');
+            else
+                put_two(t, NOT_A_TEXT);
+            put(t, 64), put_two(t, 1);
+            put(t, 32), put_two(t, 1), put(t, 'k'), put_two(t, 1);
+            for (n = 1; n < 1020; n++)
+                put(t, 32), put_two(t, 1);
+            put(t, 2);
+            return 1;
+        }
+        k -= 4;
+        if (k < 2) {
+            put(t, (int)k), put_two(t, 1), put(t, 'k');
+            put(t, 64), put_two(t, 1);
+            for (n = 0; n < 509; n++)
+                put(t, 64), put_two(t, 1), put(t, 'k'), put_two(t, 1);
+            put(t, 4), put_two(t, 1), put(t, 'k');
+            return 1;
+        }
+        k -= 2;
+        if (k < 2) {
+            put(t, (int)k), put_two(t, 1), put(t, 'k');
+            put(t, 64), put_two(t, 1019);
+            for (n = 0; n < 1018; n++)
+                put(t, 4), put_two(t, NOT_A_TEXT);
+            put(t, 4), put_two(t, 1), put(t, 'k');
+            return 1;
+        }
+        k -= 2;
+        if (k < 2) {                                                 /* 1 + 3 + 3 + 6 + 3059 = 3072 bytes */
+            put(t, (int)k), put_two(t, 1), put(t, 'K');
+            put(t, 64), put_two(t, 1);
+            put(t, 16), put_two(t, 1), put(t, 'k'), put_two(t, 3059);
+            for (n = 0; n < 3059; n++)
+                put(t, 'a' + (int)(n % 26));
+            return 1;
+        }
+        k -= 2;
+        if (k < 4) {                                                 /* names of 1500 bytes */
+            put(t, (int)(k % 2)), put_two(t, 1500);
+            for (n = 0; n < 1500; n++)
+                put(t, n == 1499 ? 'y' : 'a' + (int)(n % 26));
+            put(t, 64), put_two(t, 1);
+            put(t, 4), put_two(t, 1500);
+            for (n = 0; n < 1500; n++)
+                put(t, n == 1499 ? (k < 2 ? 'z' : 'y') : 'a' + (int)(n % 26));
+            return 1;
+        }
+        k -= 4;
+        if (k < 4) {                                                 /* lengths FF00, FF10, FFFE: refused; FFFF: NULL */
+            static const size_t lengths[] = {0xFF00, 0xFF10, 0xFFFE, 0xFFFF};
+            put(t, 0), put_two(t, 1), put(t, 'k');
+            put(t, 64), put_two(t, 2);
+            put(t, 4), put_two(t, lengths[k]);
+            put(t, 16), put_two(t, 1), put(t, 'k'), put_two(t, 2), puts_in(t, "ab");
+            return 1;
+        }
+        k -= 4;
+        if (k < 3) {                                                 /* cut inside the last number, the last Raw, the last count */
+            put(t, 0), put_two(t, 1), put(t, 'k');
+            put(t, 64), put_two(t, 2), put(t, 4), put_two(t, 1), put(t, 'k');
+            put(t, k == 0 ? 8 : k == 1 ? 128 : 32), put_two(t, 1), put(t, 'a');
+            if (k == 0)
+                put_bits(t, ONE), put_int(t, 1), t->length -= 3;
+            else if (k == 1)
+                put_two(t, 3), puts_in(t, "[1"), (void)0;
+            else
+                put(t, 0);
+            return 1;
+        }
+        k -= 3;
+        if (k < 8) {                                                 /* odd type bytes as the item given */
+            static const int types[] = {96, 48, 255, 33};
+            put(t, (int)(k % 2)), put_two(t, 1), put(t, 'k');
+            put(t, types[k / 2]);
+            return 1;
+        }
+        k -= 8;
         switch (k) {                                                 /* forms refused */
         case 0: return 1;                                            /* the empty input */
         case 1: put(t, 1); return 1;                                 /* no name */
@@ -3323,6 +3412,70 @@ static int special(text *t, const char *leaf, size_t number)
             return 1;
         }
         k -= 2;
+        /* (after the first reading) 3065 children, the most a case holds (true, false and null), at their last index, at
+           3065, 2000 and 1600; objects nested 510 deep; indexes 2^16, 2^24, 2^30 and 2^31 (negative) plus 0 to 2; an
+           input of exactly 3072 bytes; the item cut inside its last number, its last Raw, its last count; a zero byte
+           after the item; the item given of the type 96, 48, 255 or 33 */
+        if (k < 4) {
+            static const unsigned at[] = {3064, 3065, 2000, 1600};
+            put_int(t, at[k]);
+            put(t, 32), put_two(t, 3065);
+            for (n = 0; n < 3065; n++)
+                put(t, 1 << (n % 3));
+            return 1;
+        }
+        k -= 4;
+        if (k < 2) {
+            put_int(t, 0);
+            put(t, k ? 64 : 32), put_two(t, 1);
+            for (n = 0; n < 509; n++) {
+                put(t, 64);
+                if (k)
+                    put_two(t, 1), put(t, 'k');
+                put_two(t, 1);
+            }
+            put(t, 4);
+            if (k)
+                put_two(t, 1), put(t, 'k');
+            return 1;
+        }
+        k -= 2;
+        if (k < 12) {
+            static const unsigned bases[] = {1u << 16, 1u << 24, 1u << 30, 1u << 31};
+            put_int(t, bases[k / 3] + (unsigned)(k % 3));
+            p = "[nft]", compare_fixed(t, &p, 0);
+            return 1;
+        }
+        k -= 12;
+        if (k < 1) {                                                 /* 4 + 3 + 3 + 3062 = 3072 bytes */
+            put_int(t, 0);
+            put(t, 32), put_two(t, 1), put(t, 16), put_two(t, 3062);
+            for (n = 0; n < 3062; n++)
+                put(t, 'a' + (int)(n % 26));
+            return 1;
+        }
+        k -= 1;
+        if (k < 4) {                                                 /* cut inside the last number, Raw, count; a zero byte after */
+            put_int(t, 0);
+            put(t, 32), put_two(t, 2), put(t, 4);
+            if (k == 0)
+                put(t, 8), put_bits(t, ONE), put_int(t, 1), t->length -= 3;
+            else if (k == 1)
+                put(t, 128), put_two(t, 3), puts_in(t, "[1");
+            else if (k == 2)
+                put(t, 32), put(t, 0);
+            else
+                put(t, 2), put(t, 0);
+            return 1;
+        }
+        k -= 4;
+        if (k < 4) {
+            static const int types[] = {96, 48, 255, 33};
+            put_int(t, 0);
+            put(t, types[k]);
+            return 1;
+        }
+        k -= 4;
         switch (k) {                                                 /* forms refused */
         case 0: return 1;
         case 1: put(t, 0); put(t, 0); put(t, 0); return 1;           /* the index cut short */
