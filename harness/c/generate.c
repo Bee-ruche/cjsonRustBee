@@ -11,8 +11,8 @@
      asks for, pairs of trees, the second the first given again, copied, or copied and changed where the comparison
      turns, trees with the room around the allocations their copy asks for, objects whose children's names differ only
      in a letter's case and arrays of more than 255 children, with the name or the index looked up in them, and the
-     whole print's trees with the room around the blocks it asks for), and the longest answers on purpose too (a text kept whole, a text whose every byte is written as six, two texts of unequal
-     lengths up to the bound).
+     whole print's trees with the room around the blocks it asks for), and the longest answers on purpose too (a text
+     kept whole, a text whose every byte is written as six, two texts of unequal lengths up to the bound).
    The order is drawn too. A wrong leaf that is accepted names a path these cases do not reach: add the case here. */
 #include <float.h>
 #include <stdio.h>
@@ -792,6 +792,8 @@ static long tree_text(text *t, size_t most, int null_too, int raw)
         case 2: byte = 128 + (int)below(128); break;
         default: byte = plain_byte(); break;
         }
+        if (printable && below(4) == 0)
+            byte = 32 + (int)below(95);                              /* (the whole print's: any printable byte too) */
         if (below(2000) == 0)
             byte = 0;
         put(t, byte);
@@ -3501,7 +3503,7 @@ static int special(text *t, const char *leaf, size_t number)
             "[{}]", "{k[{kS}]}", "[[n][]]", "{k[]K{}}", "[rRn]", "[nx]", "{knKy}", "[[[[R]]]]"};
         static text tree;
         int buffered = leaf[5] != 0;
-        size_t per = buffered ? 12 : 6, k = number, n, least, room, prebuffer = 0;
+        size_t per = buffered ? 20 : 6, k = number, n, least, room, prebuffer = 0;
         const char *p;
         long printed;
         if (k < per * (sizeof trees / sizeof *trees)) {
@@ -3594,6 +3596,114 @@ static int special(text *t, const char *leaf, size_t number)
             return 1;
         }
         k -= 3;
+        /* (after the first reading) 1000 arrays nested, holding [], [true], {} or {"k": true} at the depth 1000 (refused:
+           a container entered there), formatted and not; arrays nested 200, 255, 256, 257 and 500 deep around a
+           formatted object (its tabs pass 255); Strings of 1400 to 3050 control bytes, each written as six (texts of 8
+           to 18 kB: print asks 256, twice the first count, the copy), at the room 65535, at that block and one byte below it, and for
+           print_buffered with the prebuffers 0, the count and one below it; arrays of eight such Strings (growths past
+           8 kB); 300 nulls in an array and 300 children of an object, printed, both formats; every format byte from 2 to
+           255; the prebuffer 65535 at the rooms 65535 and 65534 */
+        if (k < 8) {
+            static const char *inner[] = {"[]", "[t]", "{}", "{kt}"};
+            put_two(t, 65535);
+            if (buffered)
+                put_two(t, 0);
+            put(t, (int)(k % 2));
+            for (n = 0; n < 1000; n++)
+                put(t, 32), put_two(t, 1);
+            p = inner[k / 2], fixed_tree(t, &p, 1000, 0, 0);
+            return 1;
+        }
+        k -= 8;
+        if (k < 5) {
+            static const size_t depths[] = {200, 255, 256, 257, 500};
+            put_two(t, 65535);
+            if (buffered)
+                put_two(t, 0);
+            put(t, 1);
+            for (n = 0; n < depths[k]; n++)
+                put(t, 32), put_two(t, 1);
+            p = "{ktk{kn}e[]}", fixed_tree(t, &p, depths[k], 1, 0);
+            return 1;
+        }
+        k -= 5;
+        if (k < 4 * 3) {                                             /* one String of control bytes */
+            static const size_t lengths[] = {1400, 1500, 2000, 3050};
+            size_t m = lengths[k / 3], j = k % 3, asked = 6 * m + 4;  /* (its count: six bytes each, the quotes, one more) */
+            if (buffered)
+                put_two(t, 65535), put_two(t, j == 0 ? 0 : j == 1 ? asked : asked - 1);
+            else
+                put_two(t, j == 0 ? 65535 : j == 1 ? 2 * asked : 2 * asked - 1);
+            put(t, 0), put(t, 16), put_two(t, m);
+            for (n = 0; n < m; n++)
+                put(t, 14 + (int)(n % 18));
+            return 1;
+        }
+        k -= 4 * 3;
+        if (k < 2) {                                                 /* eight Strings of 370 control bytes */
+            size_t i;
+            put_two(t, 65535);
+            if (buffered)
+                put_two(t, k ? 300 : 0);
+            put(t, (int)k), put(t, 32), put_two(t, 8);
+            for (i = 0; i < 8; i++) {
+                put(t, 16), put_two(t, 370);
+                for (n = 0; n < 370; n++)
+                    put(t, 14 + (int)((n + i) % 18));
+            }
+            return 1;
+        }
+        k -= 2;
+        if (k < 4) {                                                 /* 300 children, printed */
+            put_two(t, 65535);
+            if (buffered)
+                put_two(t, 0);
+            put(t, (int)(k % 2)), put(t, k < 2 ? 32 : 64), put_two(t, 300);
+            for (n = 0; n < 300; n++)
+                if (k < 2)
+                    put(t, n % 3 ? 4 : 1);
+                else
+                    put(t, 4), put_two(t, 0);
+            return 1;
+        }
+        k -= 4;
+        if (k < 8) {                                                 /* {"k": a String of 243 to 246 bytes}, formatted: before the */
+            put_two(t, 65535);                                       /* closing newline the offset is 253 to 256, so its */
+            if (buffered)                                            /* ensure(2) lands on the first block's end (256) */
+                put_two(t, 256);
+            put(t, 1), put(t, 64), put_two(t, 1), put(t, 16), put_two(t, 1), put(t, 'k'), put_two(t, 243 + k % 4);
+            for (n = 0; n < 243 + k % 4; n++)
+                put(t, 'a' + (int)(n % 26));
+            return 1;
+        }
+        k -= 8;
+        if (k < 4) {                                                 /* [a String of 248 to 251 bytes, a NULL String], unformatted: */
+            put_two(t, 65535);                                       /* the NULL String's ensure(3) lands on the first block's end */
+            if (buffered)
+                put_two(t, 256);
+            put(t, 0), put(t, 32), put_two(t, 2), put(t, 16), put_two(t, 248 + k);
+            for (n = 0; n < 248 + k; n++)
+                put(t, 'a' + (int)(n % 26));
+            put(t, 16), put_two(t, NOT_A_TEXT);
+            return 1;
+        }
+        k -= 4;
+        if (k < 254) {                                               /* every format byte from 2 to 255 */
+            put_two(t, 65535);
+            if (buffered)
+                put_two(t, 16);
+            put(t, 2 + (int)k);
+            p = "{k[n]K{kt}}", fixed_tree(t, &p, 0, 1, 0);
+            return 1;
+        }
+        k -= 254;
+        if (k < 2 && buffered) {                                     /* the prebuffer 65535 */
+            put_two(t, 65535 - k), put_two(t, 65535), put(t, 0);
+            p = "[nft]", fixed_tree(t, &p, 0, 0, 0);
+            return 1;
+        }
+        if (buffered)
+            k -= 2;
         switch (k) {                                                 /* forms refused */
         case 0: return 1;
         case 1: put(t, 255); put(t, 255); return 1;
