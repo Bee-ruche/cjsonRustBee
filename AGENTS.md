@@ -23,10 +23,10 @@ Check your leaf **in the sandbox only**, from the root of the clone (it builds a
 
 ```bash
 docker build -t bee-cjson bee/sandbox    # with network: the image holds a system and its compilers, nothing of the project; a worker builds it only right after `hive start` printed `STARTED`, before any project code ran since; anyone else, from a fresh clone
-docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges --user 65534:65534 \
-  --tmpfs /tmp:rw,exec,size=512m -e HOME=/tmp \
-  --mount type=bind,source="$PWD",target=/work,readonly -w /work bee-cjson sh bee/check.sh <leaf>
+bee/sandbox/docker.sh sh bee/check.sh <leaf>
 ```
+
+`bee/sandbox/docker.sh` is the one `docker run` line: no network, no capability, user 65534, the clone at `/work` read-only, an empty `/tmp` as home. If the hive's tool fetched the project's needs into `~/.hive/needs/bee-ruche/cjsonrustbee/` (in the home the system's list of users gives), it shows that folder at `/needs`, read-only, and nothing else of your home; it refuses to run (status 125) when that folder is reached through a link, is not your own, may be written by a group or others, or cannot be read by others (the command runs as another user: folders 0755, files 0444, as the tool makes them). The project declares no `needs` today: there is no such folder, and no `/needs`.
 
 On a Linux machine whose own `/usr` holds `cc`, `rustc` and `ld.lld`, `bee/sandbox/sans-docker.sh sh bee/check.sh <leaf>` does the same without Docker, with every file of the project read-only but the leaves of `port/src/` ([bee/README.md](bee/README.md)).
 

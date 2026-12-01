@@ -15,7 +15,7 @@ Two forms, the same as for every project of the hive:
 
 - **The image** (`sandbox/Dockerfile`): the system and the compilers the judge uses for this project. `AGENTS.md`
   gives the two commands: build the image (with network; it holds nothing of the project), then run the check in
-  it without network, the clone mounted read-only.
+  it with `sandbox/docker.sh`: without network, the clone mounted read-only.
 - **Without Docker** (`sandbox/sans-docker.sh <command>`, Linux): no network, none of your environment, an empty
   home; the work tree is the one writable place, but for its guarded paths, read-only there: `.git` (its history
   only), `.github`, `.claude`, `.mcp.json`, `AGENTS.md`, `CLAUDE.md`, what the project's settings protect (`bee/`,
@@ -27,3 +27,18 @@ Two forms, the same as for every project of the hive:
   its first lines before running it as root; never for a worker, never on a machine that is not a throwaway). It shows the machine's own `/usr`: it serves this project only
   where `cc`, `rustc` and `ld.lld` live there. A compiler installed in your home folder is not shown inside (the
   home is hidden, on purpose): use the image then.
+
+**The project's needs.** If the project's settings name files or documents (`needs` in `hive/project.json`), the
+hive's tool fetches them into `~/.hive/needs/bee-ruche/cjsonrustbee/`, in the home the system's list of users gives
+(not `$HOME`). Both forms show that folder at `/needs`, read-only, and nothing else of the home; no folder, no
+`/needs`. Both refuse to run (status 125) when it is reached through a symbolic link (there or above it), is not a
+folder, or when it or the folder above it is not yours or may be written by a group or others (the tool makes them
+0755). `sans-docker.sh` binds it read-only, `nosuid` and `nodev`, every mount below it too (it can be neither renamed
+nor removed, nor anything in it written), and refuses if what it bound is not the folder it checked. `docker.sh`
+binds it read-only and runs the command as user 65534: it refuses a folder or a file of the needs that others
+cannot read (folders 0755, files 0444, as the tool makes them), and a path with a comma or a quote, which docker's
+`--mount` cannot take. `docker.sh` runs the docker your `PATH` names, with your `PATH` less its relative folders
+and those in the work tree. Both find the home with `getent`, which macOS and Git Bash for Windows lack: there
+`docker.sh` shows no `/needs` and runs as before. The project declares no `needs` today, so nothing changes for it
+until it does.
+
