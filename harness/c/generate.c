@@ -766,6 +766,7 @@ static long printed_byte(int byte)
 }
 
 static int chaining;                                                 /* a tree drawn as a chain: one child, nested deep */
+static int printable;                                                /* (the whole print's trees, mostly: only the seven types, no Raw NULL) */
 
 /* a text of at most `most` bytes: plain bytes, bytes escaped by a letter, controls, high bytes; a zero byte once in a
    while (refused: a C string cannot hold one). Returns the length the original prints for it: as a string, quotes and
@@ -845,6 +846,8 @@ static long tree_item(text *t, size_t depth, int format, int named, size_t most)
         pick = below(2) ? 60 : 80;
     type = pick < 6 ? 1 : pick < 12 ? 2 : pick < 18 ? 4 : pick < 36 ? 8 : pick < 54 ? 16 : pick < 59 ? 128 : pick < 79 ? 32
          : pick < 99 ? 64 : below(2) ? OTHER[below(sizeof OTHER / sizeof *OTHER)] : (int)below(256);
+    if (printable && type != 1 && type != 2 && type != 4 && type != 8 && type != 16 && type != 128 && type != 32 && type != 64)
+        type = 4;
     need = type == 8 ? 12 : type == 16 || type == 128 || type == 32 || type == 64 ? 2 : 0;
     if (1 + (named ? 2 : 0) + need > most)
         type = 1 << below(3), need = 0;                             /* no room for more: false, true or null */
@@ -873,7 +876,7 @@ static long tree_item(text *t, size_t depth, int format, int named, size_t most)
         return name + printed_number(d, valueint);
     }
     case 16: case 128:
-        value = left >= 2 ? tree_text(t, left - 2, 1, type == 128) : (put_two(t, NOT_A_TEXT), type == 128 ? -1 : 2);
+        value = left >= 2 ? tree_text(t, left - 2, !(printable && type == 128), type == 128) : (put_two(t, NOT_A_TEXT), type == 128 ? -1 : 2);
         return value < 0 ? -1 : name + value;
     case 32: case 64:
         if (left < 2) {
@@ -2018,6 +2021,90 @@ static void get_array_item_case(text *t)
     put_int(t, index);
     put_span(t, tree.bytes, tree.bytes + tree.length);
     lookup_spoil(t, 4);
+}
+
+/* The whole print's cases: the printer's trees (above), both formats, and the room around the blocks the original asks
+   for (the room bounds each block, and every block is answered): for cJSON_Print, 256 first (one below, at, one above),
+   then, as ensure doubles, twice what it asks, and last the copy, the text and its zero; 65535 often, where every block
+   is given; small rooms; any. For cJSON_PrintBuffered, the prebuffer around the least that needs no new block (the
+   text, its zero, and the byte more ensure asks for), 0, small, or any up to 65535, and the room at it or around the
+   blocks after it. */
+static size_t print_room(long printed, size_t first)
+{
+    size_t p = printed < 0 ? 64 : (size_t)printed, room;
+    switch (below(14)) {
+    case 0: case 1: case 2: case 3: case 4: case 10: case 11: room = 65535; break;
+    case 5: room = first + below(3) - (first ? 1 : 0); break;
+    case 6: room = p + below(3); break;                              /* around the copy: the text and its zero */
+    case 7: room = 2 * (p + 2) + below(6) - 3; break;                /* around twice what ensure asks last */
+    case 8: room = below(2 * p + 300); break;
+    case 9: room = below(4); break;
+    default: room = p + below(p + 300); break;
+    }
+    return room > 65535 ? 65535 : room;
+}
+
+static void print_spoil(text *t, size_t from, size_t length)
+{
+    switch (below(40)) {
+    case 0: t->length = from + below(length); break;                 /* the item cut short: refused */
+    case 1: put(t, (int)below(256)); break;                          /* a byte after it: refused */
+    case 2: if (length) t->bytes[from + below(length)] = (unsigned char)below(256); break;   /* a byte changed: anything */
+    default: break;
+    }
+}
+
+static void print_case(text *t)
+{
+    static text tree;
+    size_t most;
+    long printed;
+    int format = (int)below(2);
+    tree.length = 0;
+    chaining = below(12) == 0;
+    printable = below(5) != 0;
+    most = below(4) ? 300 + below(LONGEST - 303) : 1 + below(300);   /* (the leaf's bound: 3072 bytes, the room and the format included) */
+    printed = tree_item(&tree, 0, format, 0, most);
+    chaining = 0, printable = 0;
+    if (format && below(8) == 0)
+        format = 2 + (int)below(254);                                /* any byte but 0: formatted too */
+    put_two(t, print_room(printed, 256));
+    put(t, format);
+    put_span(t, tree.bytes, tree.bytes + tree.length);
+    print_spoil(t, 3, tree.length);
+}
+
+static void print_buffered_case(text *t)
+{
+    static text tree;
+    size_t most, least, prebuffer;
+    long printed;
+    int format = (int)below(2);
+    tree.length = 0;
+    chaining = below(12) == 0;
+    printable = below(5) != 0;
+    most = below(4) ? 300 + below(LONGEST - 305) : 1 + below(300);   /* (the room, the prebuffer and the format take 5) */
+    printed = tree_item(&tree, 0, format, 0, most);
+    chaining = 0, printable = 0;
+    if (format && below(8) == 0)
+        format = 2 + (int)below(254);
+    least = printed < 0 ? 64 : (size_t)printed + 2;
+    switch (below(10)) {
+    case 0: prebuffer = 0; break;
+    case 1: prebuffer = below(16); break;
+    case 2: case 3: prebuffer = least + below(4) - 2; break;
+    case 4: prebuffer = below(least + 1); break;
+    case 5: prebuffer = 256; break;
+    case 6: prebuffer = below(65536); break;
+    default: prebuffer = below(2 * least + 64); break;
+    }
+    if (prebuffer > 65535)
+        prebuffer = 65535;
+    put_two(t, below(3) ? 65535 : below(4) ? prebuffer + below(2) - (prebuffer ? 1 : 0) : print_room(printed, prebuffer));
+    put_two(t, prebuffer);
+    put(t, format);
+    put_span(t, tree.bytes, tree.bytes + tree.length);
+    print_spoil(t, 5, tree.length);
 }
 
 /* compare_double's fixed pairs, a then b, as patterns. The original says equal when |a - b| <= max(|a|, |b|)·DBL_EPSILON:
@@ -3245,6 +3332,110 @@ static int special(text *t, const char *leaf, size_t number)
         case 5: put_int(t, 0); put(t, 32); put_two(t, 1); put(t, 16); put_two(t, 1); put(t, 0); return 1;   /* a zero byte in a text */
         default: break;
         }
+    } else if (!strcmp(leaf, "print") || !strcmp(leaf, "print_buffered")) {
+        /* the trees of print_value's fixed cases (written short: fixed_tree), both formats: for print, at the rooms 255,
+           256 and 65535; for print_buffered, with the prebuffers 0, 1, the least that needs no new block and one below it,
+           and 256, every block given, then with the room one below the prebuffer (the first block refused); every type
+           byte, with what it holds, both formats; Strings of 248 to 258 bytes, at the rooms around their blocks (print:
+           the first block, 256, holds a String of up to 252 bytes, quotes and the byte more ensure asks for included);
+           arrays nested 999 and 1000 deep (the nesting limit), and objects nested 20 and 250 deep, formatted (their text
+           grows as the square of their depth: past the answer's buffer, refused); format bytes other than 0 and 1;
+           forms refused */
+        static const char *trees[] = {
+            "n", "f", "t", "i", "d", "s", "S", "E", "c", "r", "z", "R", "x", "y", "[]", "{}", "[n]", "[nft]", "[is]", "{kn}",
+            "{knKt}", "{Ki}", "{e[]}", "{qc}", "{k{k{k[i]}}}", "[{kn}{Kf}]", "[z]", "[zi]", "[iz]", "{kz}", "[[[]]]", "{k{}}",
+            "[{}]", "{k[{kS}]}", "[[n][]]", "{k[]K{}}", "[rRn]", "[nx]", "{knKy}", "[[[[R]]]]"};
+        static text tree;
+        int buffered = leaf[5] != 0;
+        size_t per = buffered ? 12 : 6, k = number, n, least, room, prebuffer = 0;
+        const char *p;
+        long printed;
+        if (k < per * (sizeof trees / sizeof *trees)) {
+            int format = (int)(k % 2);
+            size_t j = k % per / 2;
+            p = trees[k / per];
+            tree.length = 0;
+            printed = fixed_tree(&tree, &p, 0, format, 0);
+            least = printed < 0 ? 16 : (size_t)printed + 2;
+            if (buffered) {
+                prebuffer = j % 5 == 0 ? 0 : j % 5 == 1 ? 1 : j % 5 == 2 ? least : j % 5 == 3 ? least - 1 : 256;
+                room = j < 5 ? 65535 : prebuffer ? prebuffer - 1 : 0;
+                put_two(t, room), put_two(t, prebuffer);
+            } else
+                put_two(t, j == 0 ? 255 : j == 1 ? 256 : 65535);
+            put(t, format);
+            put_span(t, tree.bytes, tree.bytes + tree.length);
+            return 1;
+        }
+        k -= per * (sizeof trees / sizeof *trees);
+        if (k < 512) {                                               /* every type byte, both formats */
+            int type = (int)(k / 2);
+            put_two(t, 65535);
+            if (buffered)
+                put_two(t, 8);
+            put(t, (int)(k % 2)), put(t, type);
+            switch (type) {
+            case 8: put_bits(t, bits_of(1.5)); put_int(t, 1); break;
+            case 16: case 128: put_two(t, 2); puts_in(t, "a\n"); break;
+            case 32: put_two(t, 2); put(t, 4); put(t, 1); break;
+            case 64: put_two(t, 2); put(t, 4); put_two(t, 1); put(t, 'k'); put(t, 2); put_two(t, NOT_A_TEXT); break;
+            default: break;
+            }
+            return 1;
+        }
+        k -= 512;
+        if (k < 11 * 6) {                                            /* Strings of 248 to 258 bytes */
+            size_t length = 248 + k / 6, j = k % 6, asked = length + 4;
+            room = j == 0 ? 65535 : j == 1 ? 2 * asked - 1 : j == 2 ? 2 * asked : j == 3 ? length + 2 : j == 4 ? length + 3 : 256;
+            put_two(t, room);
+            if (buffered)
+                put_two(t, j == 5 ? length + 3 : j % 2 ? 0 : length + 4);
+            put(t, 0);
+            put(t, 16), put_two(t, length);
+            for (n = 0; n < length; n++)
+                put(t, 'a' + (int)(n % 26));
+            return 1;
+        }
+        k -= 11 * 6;
+        if (k < 8) {                                                 /* deep: arrays 999 and 1000 deep, objects 20 and 250 deep formatted, each format */
+            size_t levels = k / 2 == 0 ? 999 : k / 2 == 1 ? 1000 : k / 2 == 2 ? 20 : 250;
+            int objects = k >= 4;
+            put_two(t, 65535);
+            if (buffered)
+                put_two(t, 0);
+            put(t, objects ? 1 : (int)(k % 2));
+            put(t, objects ? 64 : 32), put_two(t, 1);                 /* the root, then each level, named in an object */
+            for (n = 1; n < levels; n++) {
+                put(t, objects ? 64 : 32);
+                if (objects)
+                    put_two(t, 1), put(t, 'k');
+                put_two(t, 1);
+            }
+            put(t, 2);
+            if (objects)
+                put_two(t, 1), put(t, 'k');
+            return 1;
+        }
+        k -= 8;
+        if (k < 3) {                                                 /* format bytes other than 0 and 1 */
+            static const int formats[] = {2, 128, 255};
+            put_two(t, 65535);
+            if (buffered)
+                put_two(t, 4);
+            put(t, formats[k]);
+            p = "{k[n]K{kt}}", fixed_tree(t, &p, 0, 1, 0);
+            return 1;
+        }
+        k -= 3;
+        switch (k) {                                                 /* forms refused */
+        case 0: return 1;
+        case 1: put(t, 255); put(t, 255); return 1;
+        case 2: put_two(t, 65535); if (buffered) put_two(t, 0); put(t, 0); return 1;                              /* no item */
+        case 3: put_two(t, 65535); if (buffered) put_two(t, 0); put(t, 0); p = "[nf]"; fixed_tree(t, &p, 0, 0, 0); put(t, 4); return 1;
+        case 4: put_two(t, 65535); if (buffered) put_two(t, 0); put(t, 1); p = "[ns]"; fixed_tree(t, &p, 0, 1, 0); t->length--; return 1;
+        case 5: put_two(t, 65535); if (buffered) put_two(t, 0); put(t, 0); put(t, 16); put_two(t, 1); put(t, 0); return 1;
+        default: break;
+        }
     }
     return 0;
 }
@@ -3320,6 +3511,8 @@ int main(int argc, char **argv)
     else if (!strcmp(argv[1], "duplicate")) draw = duplicate_case, bound = 3072;
     else if (!strcmp(argv[1], "get_object_item")) draw = get_object_item_case, bound = 3072;
     else if (!strcmp(argv[1], "get_array_item")) draw = get_array_item_case, bound = 3072;
+    else if (!strcmp(argv[1], "print")) draw = print_case, bound = 3072;
+    else if (!strcmp(argv[1], "print_buffered")) draw = print_buffered_case, bound = 3072;
     else return 2;
     if (!fgets(seed, sizeof seed, stdin) || strlen(seed) < 32)
         return 2;

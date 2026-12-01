@@ -112,3 +112,13 @@ pub const ANSWER: Leaf = get_object_item::answer;
 pub mod get_array_item;
 #[cfg(unit = "get_array_item")]
 pub const ANSWER: Leaf = get_array_item::answer;
+
+#[cfg(unit = "print")]
+pub mod print;
+#[cfg(unit = "print")]
+pub const ANSWER: Leaf = print::answer;
+
+#[cfg(unit = "print_buffered")]
+pub mod print_buffered;
+#[cfg(unit = "print_buffered")]
+pub const ANSWER: Leaf = print_buffered::answer;
