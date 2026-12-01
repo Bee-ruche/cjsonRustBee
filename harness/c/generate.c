@@ -3187,7 +3187,7 @@ static int special(text *t, const char *leaf, size_t number)
         k -= 6;
         /* (after the first reading) arrays nested 1020 deep under a child, sought by its name and by NULL; objects nested
            510 deep, each named « k »; 1018 children named NULL and a last one named « k » (found at 1018 without case;
-           the lookup with case stops at the first); an input of exactly 3072 bytes, its child found; names of 1500 bytes
+           the lookup with case stops at the first); an input of exactly 3072 bytes, its child found without case; names of 1500 bytes
            that differ only at their last byte, or not at all; texts whose length's high byte is FF (FF00 to FFFE: cut
            short, refused; only FFFF is NULL); the item cut inside its last number, its last Raw, or its last count; the
            item given of the type 96, 48, 255 or 33, each holding nothing more */
@@ -3341,8 +3341,8 @@ static int special(text *t, const char *leaf, size_t number)
         if (k < 2) {
             put_int(t, 0);
             put(t, k ? 64 : 32), put_two(t, 1);
-            for (n = 0; n < 509; n++) {
-                put(t, 64);
+            for (n = 0; n < 509; n++) {                              /* (k 0: arrays, unnamed; k 1: objects, named) */
+                put(t, k ? 64 : 32);
                 if (k)
                     put_two(t, 1), put(t, 'k');
                 put_two(t, 1);
