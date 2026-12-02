@@ -22,6 +22,10 @@
   ".gitignore"
  ],
  "backoff_hours": 0,
+ "deal_hours": 4,
+ "trusted": {
+  "accounts": [{"account": 348572748, "roles": ["cut"]}]
+ },
  "members": {
   "only": [72140],
   "deals_per_day": 50
@@ -35,6 +39,9 @@
  "limits": {
   "files": 1,
   "file_bytes": 65536
+ },
+ "cutter": {
+  "open": 6
  },
  "judge": {
   "kind": "reference",
