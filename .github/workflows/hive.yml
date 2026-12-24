@@ -1,11 +1,9 @@
-# The hive's run in a project's own repository, asked for three times an hour (GitHub drops most scheduled runs:
-# docs/hosting.md in Bee-ruche/hive, "GitHub starts it when it can") and, after each run, by the run itself (the job
-# next, "The next run, asked for by the run"). Copied to the project's .github/workflows/hive.yml, on its default
-# branch, with the forty zeros of both uses lines replaced by the commit of Bee-ruche/hive's main that the project
-# runs (forty zeros name no commit, and nothing runs until one is written there), and the branch of both if lines set
-# to the project's default branch. The run is the reusable workflow at that commit: its four jobs, their timeouts and
-# what each may do are written there, and each refuses to run unless it is Bee-ruche/hive's, at a commit of its main.
-# tools/hive/test_hive.py (TestTheRunWorkflow, TestTheNextRunWorkflow) holds this example.
+# The hive's run, asked for three times an hour and by the run itself, and the project's page made again after each
+# run, in a project's own repository (docs/hosting.md in Bee-ruche/hive, "The project's page, after each run"). The
+# same as examples/project/.github/workflows/hive.yml, with one job more, the page: a project copies this one in its
+# place, to .github/workflows/hive.yml on its default branch, once its repository's Pages source is GitHub Actions.
+# All three uses lines name the same commit of Bee-ruche/hive's main, and all three if lines name the project's
+# default branch. tools/hive/test_page.py (TestThePageWorkflow) in the hive holds the example.
 name: Hive
 on:
   schedule:
