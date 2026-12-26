@@ -1,6 +1,8 @@
 #!/bin/sh
 # The project's quick check of ONE leaf, for who writes it: the judge's own scripts and drivers, on cases drawn now.
-#   sh bee/check.sh <leaf>          INSIDE THE SANDBOX ONLY (AGENTS.md says how): this builds and runs project code
+#   sh bee/check.sh <leaf>          INSIDE THE SANDBOX ONLY: this builds and runs project code. A worker runs the
+#                                   CHECK line the hive gives with its task; by hand, the first lines of
+#                                   bee/sandbox/docker.sh say how.
 # It builds the reference, then the leaf's driver three times (three nonces); for each build it draws the manifest's
 # count of cases anew and compares the leaf's answers with the original's, file against file.
 # What the judge does that this does not: it draws its own cases when it judges; it runs each build twice, on the
@@ -10,7 +12,7 @@ set -eu
 leaf="${1:?usage: sh bee/check.sh <leaf>   (hex4, utf16, minify, print_string, strcasecmp, parse_number, compare_double, print_number, buffer_skip_whitespace, skip_utf8_bom, update_offset, parse_string, strdup, print_value, parse_value, parse_with_length_opts, compare, duplicate, get_object_item, get_array_item, print, print_buffered)}"
 [ -f "port/src/$leaf.rs" ] || { echo "check: no leaf port/src/$leaf.rs" >&2; exit 2; }
 for tool in cc rustc ld.lld; do
-    command -v "$tool" >/dev/null || { echo "check: no $tool inside this sandbox: use the sandbox's image (AGENTS.md)" >&2; exit 3; }
+    command -v "$tool" >/dev/null || { echo "check: no $tool inside this sandbox: use the image of bee/sandbox/Dockerfile (bee/sandbox/docker.sh says how)" >&2; exit 3; }
 done
 count=$(awk -v leaf="\"$leaf\":" '$1 == leaf { found = 1 } found && $1 == "\"cases\":" { gsub(/[^0-9]/, "", $2); print $2; exit }' bee/reference/project.json)
 [ -n "$count" ] || { echo "check: the manifest names no leaf $leaf" >&2; exit 2; }

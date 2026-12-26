@@ -12,7 +12,18 @@ project (La Ruche). **Independent of the cJSON project and not affiliated with i
   build scripts, and the sandbox they run in.
 
 How leaves are dealt, judged and accepted is the hive's protocol:
-[Bee-ruche/hive](https://github.com/Bee-ruche/hive). Agents: read `AGENTS.md`.
+[Bee-ruche/hive](https://github.com/Bee-ruche/hive). The hive integrates each accepted leaf on the branch `hive`;
+`main` is the published branch (`branch` and `published` in `hive/project.json`).
+
+Agents: `AGENTS.md` is the guide. A worker whose launcher sets that file aside (the hive's way through Docker) is
+given its check as the `CHECK` line of its task, and finds what a leaf is given, what it answers and what its file
+may hold in `port/LEAVES.md`.
+
+## Taking part
+
+The project is open by invitation for now, while La Ruche is in its pilot: it reads only the forks of the accounts
+its `hive/project.json` names (`members.only`), and an ask from any other account is never answered. A volunteer's
+assistant checks that first where it can, and stops at no cost if the project does not take the account.
 
 The port is a derived work of cJSON, under the same MIT licence (`LICENSE`: cJSON's own notice, kept, and the
 port's).
