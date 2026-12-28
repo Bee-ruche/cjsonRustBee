@@ -393,6 +393,15 @@ static void put_int(text *t, unsigned value)
     put(t, (int)(value & 255)), put(t, (int)(value >> 8 & 255)), put(t, (int)(value >> 16 & 255)), put(t, (int)(value >> 24 & 255));
 }
 
+/* a number of the subnormals' power of two `k` (0 to 51): from 2^k times the least of them, to below twice that */
+static void put_subnormal(text *t, size_t k)
+{
+    char s[40];
+    unsigned long long least = 1ULL << k;
+    snprintf(s, sizeof s, "%.17g", double_of(least | (next() & (least - 1))));
+    puts_in(t, s);
+}
+
 #define SIGN 0x8000000000000000ULL
 #define ONE 0x3FF0000000000000ULL
 #define TWO 0x4000000000000000ULL
@@ -438,7 +447,7 @@ static unsigned long long some_double(void)
         bits = bits_of(below(2) ? (double)k / scale : (double)k * scale);
         break;
     case 6: bits = (unsigned long long)below(2047) << 52; break;
-    case 7: bits = next() & 0xFFFFFFFFFFFFFULL; break;
+    case 7: bits = (next() & 0xFFFFFFFFFFFFFULL) >> below(52); break;   /* (of any size: a plain draw is almost never small) */
     default: bits = (unsigned long long)(1023 - 70 + below(141)) << 52 | (next() & 0xFFFFFFFFFFFFFULL); break;
     }
     if (below(4) == 0)
@@ -2165,6 +2174,14 @@ static const char *FIXED_PARSE_NUMBER[] = {
     "2.2250738585072011e-308", "2.2250738585072014e-308", "4.9406564584124654e-324", "2.4703282292062327e-324",
     "2.4703282292062328e-324", "1e-324", "1e-400", "-1e-400", "1e-99999999999999999999", "0e999999999999999999",
     "1e0000000000000000000000000000000000005",
+    /* the last power of two of the doubles, and the one past it, all infinity; the greatest power of two of the
+       subnormals, and those below it, down to the least */
+    "9e307", "-1.3e308", "2e308", "-2.5e308", "3.5e308", "3.6e308", "2e-308", "1.5e-308", "-1.2e-308", "1.1e-308", "5e-309",
+    "3e-310", "1.7e-315", "7e-322", "1.2e-323", "8e-324",
+    /* powers of two at the bounds of 32-bit words, and beside them, whole and as products */
+    "4294967295", "4294967296", "4294967297", "18446744073709551615", "18446744073709551616", "18446744073709551617",
+    "18446744073709549568", "18446744073709550592", "18446744073709553664", "79228162514264337593543950336",
+    "340282366920938463463374607431768211456", "340282366920938425684442744474606501888", "5.421010862427522e-20",
     /* rounding: the middle of two doubles goes to the even one, a little more or less to the nearer */
     "9007199254740993", "9007199254740995", "9007199254740993.000000000000001", "9007199254740992.999999999999999",
     "1.00000000000000011102230246251565404236316680908203125", "1.00000000000000011102230246251565404236316680908203126",
@@ -2223,6 +2240,7 @@ static int special(text *t, const char *leaf, size_t number)
         if (number == 6) { puts_in(t, "1e"); put(t, 0); put(t, '5'); return 1; }
         if (number == 7) { put(t, 0); put(t, '1'); return 1; }                                 /* nothing before it: refused */
         if (number == 8) { puts_in(t, "-."); put(t, 0); return 1; }
+        if (number < 9 + 52) { put_subnormal(t, number - 9); return 1; }                       /* each power of two of the subnormals */
     } else if (!strcmp(leaf, "compare_double")) {
         /* the pairs above; then lengths that are not sixteen (the longest the manifest allows too): refused */
         static const size_t lengths[] = {0, 8, 15, 17, 32};
@@ -2589,11 +2607,8 @@ static int special(text *t, const char *leaf, size_t number)
             "{\"a\":", "{\"a\":1,", "{\"\\u0000x\":1}", " [1]", "[1]]", "{\"a\":[{\"b\":null}]}",
             "[true,false,null,1,\"s\",[],{}]", "{\"\":\"\",\"\":1}", "[[[]]]", "[1,2,3]x", "{\"a\":1}x", "[\"\\u00e9\"]", "[-]",
             "[1e]", "{\"a\"::1}", "[\"a\" ,\"b\"]", "{,}", "[\"a\":1]", "{\"a\":1 \"b\":2}",
-            /* the last power of two of the doubles, from its first value to the greatest, what rounds to it and what is past
-               it; the least normal, the greatest and the least subnormal, half of it */
-            "8.98846567431158e307", "[9e307,-1e308]", "1.1e308", "[1.5e308,1.7e308]", "-1.7976931348623157e308",
-            "1.7976931348623158e308", "1.7976931348623159e308", "8.9884656743115785e307", "2.2250738585072014e-308",
-            "2.2250738585072011e-308", "4.9406564584124654e-324", "2.4703282292062327e-324", "2.4703282292062328e-324"};
+            /* the last power of two of the doubles, from just below its first value, in arrays too */
+            "8.98846567431158e307", "8.9884656743115785e307", "[9e307,-1e308]", "1.1e308", "[1.5e308,1.7e308]"};
         static const struct { size_t arrays; const char *inner; } deep[] = {
             {1000, ""}, {1001, ""}, {999, "{\"\":[]}"}, {999, "{\"\":1}"}, {1000, "{}"}, {999, "{}"}, {1000, "1"}};
         static const struct { const char *text; size_t offset; } offsets[] = {
@@ -2772,6 +2787,11 @@ static int special(text *t, const char *leaf, size_t number)
         k -= 6 * (sizeof broken / sizeof *broken);
         if (k < sizeof FIXED_PARSE_NUMBER / sizeof *FIXED_PARSE_NUMBER) {   /* parse_number's fixed cases: this leaf reads its numbers itself */
             put_offset(t, 65535), put_offset(t, 0), puts_in(t, FIXED_PARSE_NUMBER[k]);
+            return 1;
+        }
+        k -= sizeof FIXED_PARSE_NUMBER / sizeof *FIXED_PARSE_NUMBER;
+        if (k < 52) {                                                /* and a number of each power of two of the subnormals */
+            put_offset(t, 65535), put_offset(t, 0), put_subnormal(t, k);
             return 1;
         }
     } else if (!strcmp(leaf, "compare")) {
