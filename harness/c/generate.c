@@ -462,8 +462,8 @@ static unsigned long long some_double(void)
    of 15 digits as « %1.15g » writes it, read (strtod), then a few units away. A drawn decimal rarely lies where the
    reading is hard, so most are drawn there: k·10^2 to k·10^4, now and then the exact middle of two doubles (it goes to the
    even one); k·10^6 or k·10^7 a little below or above such a middle; and a power of two whose 15 digits lie under it, where the
-   reading goes up to it, one power of two further than the digits. And in the subnormals, where one unit in the last
-   place away is no longer taken: the digits are kept only when they give the number back exactly. */
+   reading goes up to it, one power of two further than the digits. And about the subnormals: at 2^-1023 and below, one
+   unit in the last place away is no longer taken, and the digits are kept only when they give the number back exactly. */
 static unsigned long long read_back(void)
 {
     char s[64], exact[80];
@@ -488,7 +488,7 @@ static unsigned long long read_back(void)
                 break;
         }
     }
-    if (kind == 6) {                                                 /* (the subnormals' greatest power of two half of the time, or below it) */
+    if (kind == 6) {                                                 /* (about 2^-1022, the least normal, half of the time or more; else down to 0) */
         k = 110000000000000ULL + next() % 220000000000000ULL;
         power = -322 - (below(2) ? (int)below(16) : 0);
     }
