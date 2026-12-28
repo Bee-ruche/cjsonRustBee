@@ -460,14 +460,15 @@ static unsigned long long some_double(void)
 /* A double beside what its 15 digits read back as: print_number writes them, reads them, and keeps them only when the
    two are a unit in the last place apart at most. So the reading must be exact, and shows when it is not: here a decimal
    of 15 digits as « %1.15g » writes it, read (strtod), then a few units away. A drawn decimal rarely lies where the
-   reading is hard, so most are drawn there: k·10^2 to k·10^4, often the exact middle of two doubles (it goes to the
+   reading is hard, so most are drawn there: k·10^2 to k·10^4, now and then the exact middle of two doubles (it goes to the
    even one); k·10^6 or k·10^7 a little below or above such a middle; and a power of two whose 15 digits lie under it, where the
-   reading goes up to it, one power of two further than the digits. */
+   reading goes up to it, one power of two further than the digits. And in the subnormals, where one unit in the last
+   place away is no longer taken: the digits are kept only when they give the number back exactly. */
 static unsigned long long read_back(void)
 {
     char s[64], exact[80];
     unsigned long long k = 100000000000000ULL + next() % 900000000000000ULL, bits;
-    size_t kind = below(8), tries;
+    size_t kind = below(8), tries = 0;
     int power = kind < 4 ? 2 + (int)below(3) : (int)below(600) - 310;
     if (kind == 4 && below(2)) {                                     /* (k·5^6 of 64 bits: its last 11 are cut, 1024 is their middle) */
         for (k = 590295810358706ULL + next() % 409000000000000ULL; k * 15625 % 2048 - 1023 > 2; k++)
@@ -484,11 +485,16 @@ static unsigned long long read_back(void)
             snprintf(s, sizeof s, "%.14e", d);
             snprintf(exact, sizeof exact, "%.60e", d);
             if (!strncmp(s, exact, 16) && strspn(exact + 16, "0") < 40 && strtod(s, NULL) == d)
-                return bits_of(d);
+                break;
         }
     }
-    snprintf(s, sizeof s, "%llue%d", k, power);
-    bits = bits_of(strtod(s, NULL)) + (unsigned long long)below(7) - 3;
+    if (kind == 6) {                                                 /* (the subnormals' greatest power of two half of the time, or below it) */
+        k = 110000000000000ULL + next() % 220000000000000ULL;
+        power = -322 - (below(2) ? (int)below(16) : 0);
+    }
+    if (kind != 5 || tries == 2000)
+        snprintf(s, sizeof s, "%llue%d", k, power);
+    bits = bits_of(strtod(s, NULL)) + (below(3) ? (unsigned long long)below(7) - 3 : 0);
     return below(4) ? bits : bits ^ SIGN;
 }
 
@@ -2549,22 +2555,24 @@ static int special(text *t, const char *leaf, size_t number)
             return 1;
         }
         k -= 5;
-        if (k < 80) {
+        enum { PAIRS = sizeof FIXED_PRINT_NUMBER / sizeof *FIXED_PRINT_NUMBER, PATTERNS = sizeof EDGE_BITS / sizeof *EDGE_BITS,
+               NUMBERS = PAIRS + PATTERNS + sizeof EDGE_VALUES / sizeof *EDGE_VALUES };
+        if (k < NUMBERS) {
             double d;
             int valueint = 0;
-            if (k < 25)
+            if (k < PAIRS)
                 d = FIXED_PRINT_NUMBER[k].value, valueint = FIXED_PRINT_NUMBER[k].valueint;
-            else if (k < 44)
-                d = double_of(EDGE_BITS[k - 25]);
+            else if (k < PAIRS + PATTERNS)
+                d = double_of(EDGE_BITS[k - PAIRS]);
             else {
-                d = EDGE_VALUES[k - 44];
+                d = EDGE_VALUES[k - PAIRS - PATTERNS];
                 valueint = d >= 2147483647.0 ? 2147483647 : d <= -2147483648.0 ? -2147483647 - 1 : (int)d;
             }
             put_two(t, (size_t)printed_number(d, valueint) + 2), put(t, 0), put(t, 8);
             put_bits(t, bits_of(d)), put_int(t, (unsigned)valueint);
             return 1;
         }
-        k -= 80;
+        k -= NUMBERS;
         if (k < 4) {
             /* an object whose child's name is long: 255, 256, 3000 bytes unformatted, 256 formatted (at the least length:
                the text, its zero and one more) */
