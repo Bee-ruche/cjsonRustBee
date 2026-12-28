@@ -40,7 +40,8 @@
  ],
  "limits": {
   "files": 1,
-  "file_bytes": 65536
+  "file_bytes": 65536,
+  "changed_lines": 600
  },
  "cutter": {
   "open": 6
