@@ -171,7 +171,7 @@ static int leaf_print_number(const unsigned char *in, size_t n, unsigned char *o
    reads the content, its length and the offset, and moves the offset. The input is the offset (two bytes, low byte
    first), then the content: the length is the count of bytes that follow. The answer is the offset the original
    leaves, two bytes, low byte first (it fits: the original moves an offset only up to the length, and the units' cases
-   are 256 bytes at most). The buffer's other fields are not read by these three: they are zero here. */
+   are 600 bytes at most). The buffer's other fields are not read by these three: they are zero here. */
 static size_t offset_at(const unsigned char *in) { return (size_t)in[0] | (size_t)in[1] << 8; }
 
 static int answer_offset(size_t offset, unsigned char *out, size_t *len)
