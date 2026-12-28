@@ -19,7 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { LONGEST = 3072, SHORT = 256 };   /* (SHORT: the bound of the leaves of buffers and of those that allocate, which drew their lengths from LONGEST when it was 256) */
+enum { LONGEST = 3072, SHORT = 256, LONGER = 600 };   /* (SHORT: what most contents are drawn within, for the leaves of buffers and those that allocate; LONGER: the bound of buffer_skip_whitespace, update_offset and parse_string, so that the offset they answer has a high byte) */
 
 static unsigned long long state[2];
 
@@ -507,9 +507,16 @@ static size_t some_offset(size_t n)
     case 1: return n;                                                /* at the end */
     case 2: return n + 1 + below(3);                                 /* beyond it */
     case 3: return n ? n - 1 : 0;                                    /* the last byte */
-    case 4: return below(2) ? 65535 : 256 * (1 + below(255)) + below(2) * below(256);   /* far beyond */
+    case 4: return below(2) ? 65535 : 256 * (1 + below(255)) + below(2) * below(256);   /* far beyond, but in a content past 255 */
     default: return below(n + 1);
     }
+}
+
+static size_t some_length(size_t taken)                              /* of a content, its first `taken` bytes of the case taken: past 255 one time in eight */
+{
+    if (below(8) == 0)
+        return SHORT + below(LONGER - taken - SHORT + 1);
+    return below(4) ? below(SHORT - taken + 1) : below(9);
 }
 
 static int skipped_byte(void)                                        /* a byte buffer_skip_whitespace skips: 0 to 32 */
@@ -530,8 +537,8 @@ static int stopping_byte(void)                                       /* a byte i
 
 static void buffer_skip_whitespace_case(text *t)
 {
-    unsigned char content[SHORT - 2];
-    size_t n = below(4) ? below(SHORT - 1) : below(9), i = 0;        /* (the leaf's bound: 256 bytes, the offset's two included) */
+    unsigned char content[LONGER - 2];
+    size_t n = some_length(2), i = 0;                                /* (the leaf's bound: 600 bytes, the offset's two included) */
     while (i < n) {                                                  /* runs of bytes skipped and of bytes kept, short and long */
         size_t run = below(4) ? 1 + below(4) : 1 + below(n);
         int skipped = (int)below(2);
@@ -584,8 +591,8 @@ static void skip_utf8_bom_case(text *t)
 
 static void update_offset_case(text *t)
 {
-    unsigned char content[SHORT - 2];
-    size_t n = below(4) ? below(SHORT - 1) : below(9), zeros, i, offset;
+    unsigned char content[LONGER - 2];
+    size_t n = some_length(2), zeros, i, offset;
     for (i = 0; i < n; i++)
         content[i] = (unsigned char)(below(4) ? 1 + (int)below(255) : (unsigned char)"a \x7f\x80\xff"[below(5)]);
     switch (below(5)) {                                              /* zero bytes: none (refused), one, a few, many */
@@ -679,6 +686,10 @@ static void parse_string_case(text *t)
     text c;
     size_t prefix = below(4) ? 0 : 1 + below(3), most = below(4) ? 2 + below(SHORT - 6) : 2 + below(24), offset, i;
     memset(&c, 0, sizeof c);
+    if (below(12) == 0)                                              /* a long string, or a short one far from the start: offsets past 255 */
+        most = SHORT + below(LONGER - SHORT - 12);
+    else if (below(12) == 0)
+        prefix = SHORT - 3 + below(300);
     for (i = 0; i < prefix; i++)                                     /* what lies before the offset */
         put(&c, " a\"\\"[below(4)]);
     put(&c, below(12) ? '"' : (int)below(256));                      /* (not a quote: it fails) */
@@ -691,12 +702,12 @@ static void parse_string_case(text *t)
     if (below(4) == 0)                                               /* something after the string */
         for (i = 1 + below(4); i > 0; i--)
             put(&c, below(2) ? '"' : 'z');
-    if (c.length > SHORT - 4)
-        c.length = SHORT - 4;                                        /* (the leaf's bound: 256 bytes, room and offset included) */
+    if (c.length > LONGER - 4)
+        c.length = LONGER - 4;                                       /* (the leaf's bound: 600 bytes, room and offset included) */
     switch (below(12)) {
     case 0: offset = below(c.length + 1); break;                     /* anywhere (at the end: refused) */
     case 1: offset = c.length + below(3); break;                     /* at the end or beyond: refused */
-    case 2: offset = 256 * (1 + below(255)) + (below(2) ? prefix : below(256)); break;   /* far beyond, the high byte set: refused */
+    case 2: offset = 256 * (1 + below(255)) + (below(2) ? prefix : below(256)); break;   /* the high byte set: far beyond (refused), but in a long content */
     default: offset = prefix; break;                                 /* at the opening quote */
     }
     put_offset(t, some_room(string_size(c.bytes, c.length, offset)));
@@ -2139,6 +2150,26 @@ static const struct { double value; int valueint; } FIXED_PRINT_NUMBER[] = {
     {-2147483649.0, -2147483647 - 1}, {1e15, 2147483647}, {1e16, 2147483647}, {1.7976931348623157e308, 2147483647},
     {-1.7976931348623157e308, -2147483647 - 1}, {9007199254740993.0, 2147483647}, {0.1 + 0.2, 0}, {1.0 / 3, 0}, {0x1p-25, 0}};
 
+static const char *FIXED_PARSE_NUMBER[] = {
+    /* the run the original copies (digits, signs, points, e and E) and the prefix of it strtod reads; nothing: refused */
+    "", "0", "-0", "+0", "1", "-1", "+1", "12", "007", "1.5", "-1.5", ".5", "-.5", "+.5", "5.", "-5.", ".", "-", "+", "-.", "+-1",
+    "-+1", "--1", "++1", "e", "E", "e5", ".e5", "-e5", "1e", "1E", "1e+", "1e-", "1e5", "1E5", "1e+5", "1E-5", "1.e5", "1.5e5",
+    "1e05", "1e5e5", "1e5.5", "1e+-5", "1e5+", "1.2.3", "1..2", "1-2", "1+2", "12e3x", "1x", "1 2", " 1", "\t1", "x1", "0x10",
+    "0X1p3", "inf", "-inf", "nan", "Infinity", "1,5", "1;5",
+    /* valueint: saturated at an int's bounds, and cut towards zero between them */
+    "2147483646.9", "2147483647", "2147483647.4", "2147483648", "-2147483647.9", "-2147483648", "-2147483648.4", "-2147483649",
+    "0.9", "-0.9", "1e10", "-1e10",
+    /* the bounds of the doubles: the greatest and the middle above it, infinity; the least normal, the least subnormal and
+       half of it; exponents too large for any integer type */
+    "1.7976931348623157e308", "1.7976931348623158e308", "1.7976931348623159e308", "1e309", "-1e309", "1e999999999999999999999",
+    "2.2250738585072011e-308", "2.2250738585072014e-308", "4.9406564584124654e-324", "2.4703282292062327e-324",
+    "2.4703282292062328e-324", "1e-324", "1e-400", "-1e-400", "1e-99999999999999999999", "0e999999999999999999",
+    "1e0000000000000000000000000000000000005",
+    /* rounding: the middle of two doubles goes to the even one, a little more or less to the nearer */
+    "9007199254740993", "9007199254740995", "9007199254740993.000000000000001", "9007199254740992.999999999999999",
+    "1.00000000000000011102230246251565404236316680908203125", "1.00000000000000011102230246251565404236316680908203126",
+    "1.00000000000000011102230246251565404236316680908203124", "0.1", "0.30000000000000004", "123456789012345678901234567890"};
+
 /* The fixed cases a list of C strings cannot hold: the longest input each leaf is given (its unit's « case_bytes »
    in the manifest), with what the leaf must work on to the end; inputs with a zero byte; for the comparison, texts
    that differ only at their last byte. Returns 0 when the leaf has no case of that number. */
@@ -2212,7 +2243,7 @@ static int special(text *t, const char *leaf, size_t number)
         number -= values;
         if (number < sizeof lengths / sizeof *lengths) { for (i = 0; i < lengths[number]; i++) put(t, 0x3f); return 1; }
     } else if (!strcmp(leaf, "buffer_skip_whitespace")) {
-        /* the longest input, skipped to its end (the original steps back one), from the start and from its last byte,
+        /* 256 bytes, skipped to their end (the original steps back one), from the start and from its last byte,
            and skipped to its last byte; every byte value at the offset, a byte kept after it; offsets at the end, beyond
            it, far beyond (the high byte alone too); the empty content; no offset: refused */
         static const size_t offsets[] = {2, 3, 255, 256, 65535};
@@ -2232,6 +2263,11 @@ static int special(text *t, const char *leaf, size_t number)
         if (number == 5) { put_offset(t, 1); puts_in(t, "a b"); return 1; }
         if (number == 6) return 1;
         if (number == 7) { put(t, ' '); return 1; }
+        /* offsets answered past 255: 256, by one byte skipped and from the start; 300; the longest input, to its end */
+        if (number == 8) { put_offset(t, 255); for (i = 0; i < 256; i++) put(t, ' '); put(t, '!'); return 1; }
+        if (number == 9) { put_offset(t, 0); for (i = 0; i < 256; i++) put(t, ' '); put(t, '!'); return 1; }
+        if (number == 10) { put_offset(t, 0); for (i = 0; i < 300; i++) put(t, '\t'); puts_in(t, "ab"); return 1; }
+        if (number == 11) { put_offset(t, 256); for (i = 0; i < 598; i++) put(t, '\n'); return 1; }
     } else if (!strcmp(leaf, "skip_utf8_bom")) {
         /* the mark followed by 0 to 11 bytes (the original skips it only when two bytes at least follow it), the longest
            input last; the mark with one byte off by one, at each place, either way; the mark and an offset that is not 0
@@ -2269,7 +2305,7 @@ static int special(text *t, const char *leaf, size_t number)
             return 1;
         }
     } else if (!strcmp(leaf, "update_offset")) {
-        /* the longest input, its only zero byte last, and without one (refused); a zero byte at the offset (nothing to
+        /* 256 bytes, their only zero byte last, and without one (refused); a zero byte at the offset (nothing to
            add), the last byte too; zero bytes before and after the offset, or only before it (refused); an offset at the
            end, beyond it, far beyond (the high byte alone too): refused; bytes 128 to 255 are not zero; the empty content
            (refused); no offset: refused */
@@ -2289,11 +2325,15 @@ static int special(text *t, const char *leaf, size_t number)
         if (number == 13) { put_offset(t, 0); return 1; }
         if (number == 14) return 1;
         if (number == 15) { put(t, 0); return 1; }
+        /* offsets answered past 255: 256, from the start, from one byte before and from itself; 300; the longest input */
+        if (number < 19) { static const size_t from[] = {0, 255, 256}; put_offset(t, from[number - 16]); for (i = 0; i < 256; i++) put(t, 'a'); put(t, 0); return 1; }
+        if (number == 19) { put_offset(t, 0); for (i = 0; i < 300; i++) put(t, 'b'); put(t, 0); puts_in(t, "cd"); return 1; }
+        if (number == 20) { put_offset(t, 0); for (i = 0; i < 597; i++) put(t, 'c'); put(t, 0); return 1; }
     } else if (!strcmp(leaf, "parse_string")) {
         /* strings with every escape it knows, \u of every length of UTF-8 and their bounds, pairs whole and broken, a zero
            written, digits that are not hexadecimal, cut short, unclosed, a backslash last, not a string; every byte value
            between the quotes, and after a backslash; rooms at the size asked, one short, none, the high byte alone; offsets
-           after a prefix, on a byte that is not a quote, at the end and beyond (refused); the longest inputs; too short */
+           after a prefix, on a byte that is not a quote, at the end and beyond (refused); 256 bytes; too short */
         static const char *strings[] = {
             "\"\"", "\"a\"", "\"abc\" rest", "\"\\\"\"", "\"\\\\\"", "\"\\/\"", "\"\\b\\f\\n\\r\\t\"", "\"a\\\"b\" c\"",
             "\"\\u0041\"", "\"\\u007F\"", "\"\\u0080\"", "\"\\u00e9\"", "\"\\u07FF\"", "\"\\u0800\"", "\"\\u20ac\"", "\"\\uD7FF\"",
@@ -2334,6 +2374,14 @@ static int special(text *t, const char *leaf, size_t number)
         if (at < 4) {                                                /* a failure after its allocation: the block is given back */
             static const char *late[] = {"\"abc\\x\"", "\"abc\\ud800\"", "\"abc\\u12\"", "\"abc\\udc00 \""};
             put_offset(t, 65535); put_offset(t, 0); puts_in(t, late[at]); return 1;
+        }
+        at -= 4;
+        if (at < 5) {                                                /* offsets left past 255: after a string that ends there, and where one far from the start fails */
+            static const char *far[] = {"\"ab\"", "\"ab\\x\"", "\"ab", "ab"};
+            put_offset(t, 65535); put_offset(t, at < 4 ? 300 : 0);
+            if (at == 4) { put(t, '"'); for (i = 0; i < 594; i++) put(t, 'a' + (int)(i % 26)); put(t, '"'); return 1; }   /* the longest input */
+            for (i = 0; i < 300; i++) put(t, ' ');
+            puts_in(t, far[at]); return 1;
         }
     } else if (!strcmp(leaf, "strdup")) {
         /* the empty text, with room for its zero and without; the longest text, with the room it needs, one short, the high
@@ -2540,7 +2588,12 @@ static int special(text *t, const char *leaf, size_t number)
             "[1 2]", "[1", "[", "{", "[ ", "{ ", "{\"a\":1,}", "{\"a\" 1}", "{\"a\":}", "{1:2}", "{\"a\":1", "{\"", "{\"a\"",
             "{\"a\":", "{\"a\":1,", "{\"\\u0000x\":1}", " [1]", "[1]]", "{\"a\":[{\"b\":null}]}",
             "[true,false,null,1,\"s\",[],{}]", "{\"\":\"\",\"\":1}", "[[[]]]", "[1,2,3]x", "{\"a\":1}x", "[\"\\u00e9\"]", "[-]",
-            "[1e]", "{\"a\"::1}", "[\"a\" ,\"b\"]", "{,}", "[\"a\":1]", "{\"a\":1 \"b\":2}"};
+            "[1e]", "{\"a\"::1}", "[\"a\" ,\"b\"]", "{,}", "[\"a\":1]", "{\"a\":1 \"b\":2}",
+            /* the last power of two of the doubles, from its first value to the greatest, what rounds to it and what is past
+               it; the least normal, the greatest and the least subnormal, half of it */
+            "8.98846567431158e307", "[9e307,-1e308]", "1.1e308", "[1.5e308,1.7e308]", "-1.7976931348623157e308",
+            "1.7976931348623158e308", "1.7976931348623159e308", "8.9884656743115785e307", "2.2250738585072014e-308",
+            "2.2250738585072011e-308", "4.9406564584124654e-324", "2.4703282292062327e-324", "2.4703282292062328e-324"};
         static const struct { size_t arrays; const char *inner; } deep[] = {
             {1000, ""}, {1001, ""}, {999, "{\"\":[]}"}, {999, "{\"\":1}"}, {1000, "{}"}, {999, "{}"}, {1000, "1"}};
         static const struct { const char *text; size_t offset; } offsets[] = {
@@ -2553,6 +2606,8 @@ static int special(text *t, const char *leaf, size_t number)
             "{\"%d800%dc0\":1}", "[\"%d800%dc0\"]", "\"%d800%dc00\"", "\"%dbff%dfff\"", "\"a`b\"", "{\"a`b\":\"c`\"}", "[\"`\",\"x\"]",
             "\xEF\xBB\xBF[]", "\xEF\xBB\xBFnull", "\xEF\xBB\xBF", "\xEF\xBB\xBF  [1]", "  \xEF\xBB\xBF" "1", "[\xEF\xBB\xBF" "1]",
             "\"%dc00\"", "{\"%dc00\":1}", "[\"%dfff\"]", "\"ab\\", "[\"ab\\", "{\"ab\\", "{\"a\":\"bc\\",
+            /* a high surrogate, then one of the two bytes that begin its low one, and another in the other's place */
+            "\"%d800\\Udc00\"", "\"%d800xudc00\"", "[\"%d83d\\nde00\"]", "{\"%d83d/ude00\":1}",
             "\"\001\002\003\004\005\006\007\010\011\012\013\014\015\016\017\020\021\022\023\024\025\026\027\030\031\032\033\034\035\036\037\"",
             "{\"\001\002\003\004\005\006\007\010\011\012\013\014\015\016\017\020\021\022\023\024\025\026\027\030\031\032\033\034\035\036\037\":\"\037\001\"}"};
         /* the deep ones: 1001 arrays; 1000 around an object; 999 around an object around an array; arrays and objects in
@@ -2712,6 +2767,11 @@ static int special(text *t, const char *leaf, size_t number)
         k -= 5 * 5;
         if (k < 6 * (sizeof broken / sizeof *broken)) {             /* the failing texts at the rooms 0 to 5 */
             put_offset(t, k % 6), put_offset(t, 0), put_marked(t, broken[k / 6]);
+            return 1;
+        }
+        k -= 6 * (sizeof broken / sizeof *broken);
+        if (k < sizeof FIXED_PARSE_NUMBER / sizeof *FIXED_PARSE_NUMBER) {   /* parse_number's fixed cases: this leaf reads its numbers itself */
+            put_offset(t, 65535), put_offset(t, 0), puts_in(t, FIXED_PARSE_NUMBER[k]);
             return 1;
         }
     } else if (!strcmp(leaf, "compare")) {
@@ -3737,25 +3797,6 @@ static const char *FIXED_PRINT[] = {"", "plain", "quote \" and \\ slash", "tab\t
     /* more bytes to escape than a small counter holds */
     "\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001"
     "\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001"};
-static const char *FIXED_PARSE_NUMBER[] = {
-    /* the run the original copies (digits, signs, points, e and E) and the prefix of it strtod reads; nothing: refused */
-    "", "0", "-0", "+0", "1", "-1", "+1", "12", "007", "1.5", "-1.5", ".5", "-.5", "+.5", "5.", "-5.", ".", "-", "+", "-.", "+-1",
-    "-+1", "--1", "++1", "e", "E", "e5", ".e5", "-e5", "1e", "1E", "1e+", "1e-", "1e5", "1E5", "1e+5", "1E-5", "1.e5", "1.5e5",
-    "1e05", "1e5e5", "1e5.5", "1e+-5", "1e5+", "1.2.3", "1..2", "1-2", "1+2", "12e3x", "1x", "1 2", " 1", "\t1", "x1", "0x10",
-    "0X1p3", "inf", "-inf", "nan", "Infinity", "1,5", "1;5",
-    /* valueint: saturated at an int's bounds, and cut towards zero between them */
-    "2147483646.9", "2147483647", "2147483647.4", "2147483648", "-2147483647.9", "-2147483648", "-2147483648.4", "-2147483649",
-    "0.9", "-0.9", "1e10", "-1e10",
-    /* the bounds of the doubles: the greatest and the middle above it, infinity; the least normal, the least subnormal and
-       half of it; exponents too large for any integer type */
-    "1.7976931348623157e308", "1.7976931348623158e308", "1.7976931348623159e308", "1e309", "-1e309", "1e999999999999999999999",
-    "2.2250738585072011e-308", "2.2250738585072014e-308", "4.9406564584124654e-324", "2.4703282292062327e-324",
-    "2.4703282292062328e-324", "1e-324", "1e-400", "-1e-400", "1e-99999999999999999999", "0e999999999999999999",
-    "1e0000000000000000000000000000000000005",
-    /* rounding: the middle of two doubles goes to the even one, a little more or less to the nearer */
-    "9007199254740993", "9007199254740995", "9007199254740993.000000000000001", "9007199254740992.999999999999999",
-    "1.00000000000000011102230246251565404236316680908203125", "1.00000000000000011102230246251565404236316680908203126",
-    "1.00000000000000011102230246251565404236316680908203124", "0.1", "0.30000000000000004", "123456789012345678901234567890"};
 
 int main(int argc, char **argv)
 {
@@ -3776,10 +3817,10 @@ int main(int argc, char **argv)
     else if (!strcmp(argv[1], "parse_number")) draw = parse_number_case, fixed = FIXED_PARSE_NUMBER, known = sizeof FIXED_PARSE_NUMBER / sizeof *FIXED_PARSE_NUMBER, bound = 256;
     else if (!strcmp(argv[1], "compare_double")) draw = compare_double_case, bound = 32;
     else if (!strcmp(argv[1], "print_number")) draw = print_number_case, bound = 16;
-    else if (!strcmp(argv[1], "buffer_skip_whitespace")) draw = buffer_skip_whitespace_case, bound = 256;
+    else if (!strcmp(argv[1], "buffer_skip_whitespace")) draw = buffer_skip_whitespace_case, bound = 600;
     else if (!strcmp(argv[1], "skip_utf8_bom")) draw = skip_utf8_bom_case, bound = 16;
-    else if (!strcmp(argv[1], "update_offset")) draw = update_offset_case, bound = 256;
-    else if (!strcmp(argv[1], "parse_string")) draw = parse_string_case, bound = 256;
+    else if (!strcmp(argv[1], "update_offset")) draw = update_offset_case, bound = 600;
+    else if (!strcmp(argv[1], "parse_string")) draw = parse_string_case, bound = 600;
     else if (!strcmp(argv[1], "strdup")) draw = strdup_case, bound = 256;
     else if (!strcmp(argv[1], "print_value")) draw = print_value_case, bound = 3072;
     else if (!strcmp(argv[1], "parse_value")) draw = parse_value_case, bound = 3072;
