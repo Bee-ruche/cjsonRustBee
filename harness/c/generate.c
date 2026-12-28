@@ -2794,6 +2794,14 @@ static int special(text *t, const char *leaf, size_t number)
             put_offset(t, 65535), put_offset(t, 0), put_subnormal(t, k);
             return 1;
         }
+        k -= 52;
+        if (k < 3) {                                                 /* the longest numbers a text holds, 3050 digits, none of them a last zero: a subnormal, one near the greatest double, a fraction */
+            put_offset(t, 65535), put_offset(t, 0), puts_in(t, k == 2 ? "[-0." : "[");
+            for (n = 0; n < 3050; n++)
+                put(t, '1' + (int)(n % 9));
+            puts_in(t, k == 0 ? "e-3370]" : k == 1 ? "e-2742]" : "]");
+            return 1;
+        }
     } else if (!strcmp(leaf, "compare")) {
         /* every type byte alone, given twice (one pointer) and as a copy; pairs of small trees, each with case_sensitive 0
            and 1: the literals; doubles beside each other (a unit in the last place is equal, two are not), the zeros, NaN
