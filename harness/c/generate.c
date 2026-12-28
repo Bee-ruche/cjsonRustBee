@@ -2174,11 +2174,11 @@ static const char *FIXED_PARSE_NUMBER[] = {
     "2.2250738585072011e-308", "2.2250738585072014e-308", "4.9406564584124654e-324", "2.4703282292062327e-324",
     "2.4703282292062328e-324", "1e-324", "1e-400", "-1e-400", "1e-99999999999999999999", "0e999999999999999999",
     "1e0000000000000000000000000000000000005",
-    /* the last power of two of the doubles, and the one past it, all infinity; the greatest power of two of the
-       subnormals, and those below it, down to the least */
-    "9e307", "-1.3e308", "2e308", "-2.5e308", "3.5e308", "3.6e308", "2e-308", "1.5e-308", "-1.2e-308", "1.1e-308", "5e-309",
-    "3e-310", "1.7e-315", "7e-322", "1.2e-323", "8e-324",
-    /* powers of two at the bounds of 32-bit words, and beside them, whole and as products */
+    /* the last power of two of the doubles, to the least of them; the powers of two past it, infinity; the greatest power
+       of two of the subnormals, and some of those below it */
+    "9e307", "-1.3e308", "-1.7976931348623157e308", "2e308", "-2.5e308", "3.5e308", "3.6e308", "2e-308", "1.5e-308",
+    "-1.2e-308", "1.1e-308", "5e-309", "3e-310", "1.7e-315", "7e-322", "1.2e-323",
+    /* powers of two at the bounds of 32-bit words, and numbers beside them */
     "4294967295", "4294967296", "4294967297", "18446744073709551615", "18446744073709551616", "18446744073709551617",
     "18446744073709549568", "18446744073709550592", "18446744073709553664", "79228162514264337593543950336",
     "340282366920938463463374607431768211456", "340282366920938425684442744474606501888", "5.421010862427522e-20",
