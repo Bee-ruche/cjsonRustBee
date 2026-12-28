@@ -457,6 +457,50 @@ static unsigned long long some_double(void)
     return bits;
 }
 
+/* A double beside what its 15 digits read back as: print_number writes them, reads them, and keeps them only when the
+   two are a unit in the last place apart at most. So the reading must be exact, and shows when it is not: here a decimal
+   of 15 digits as « %1.15g » writes it, read (strtod), then a few units away. A drawn decimal rarely lies where the
+   reading is hard, so most are drawn there: k·10^2 to k·10^4, now and then the exact middle of two doubles (it goes to the
+   even one); k·10^6 or k·10^7 a little below or above such a middle; and a power of two whose 15 digits lie under it, where the
+   reading goes up to it, one power of two further than the digits. And about the subnormals: at 2^-1023 and below, one
+   unit in the last place away is no longer taken, and the digits are kept only when they give the number back exactly. */
+static unsigned long long read_back(void)
+{
+    char s[64], exact[80];
+    unsigned long long k = 100000000000000ULL + next() % 900000000000000ULL, bits;
+    size_t kind = below(8), tries = 0;
+    int power = kind < 4 ? 2 + (int)below(3) : (int)below(600) - 310;
+    if (kind == 4 && below(2)) {                                     /* (k·5^6 of 64 bits: its last 11 are cut, 1024 is their middle) */
+        for (k = 590295810358706ULL + next() % 409000000000000ULL; k * 15625 % 2048 - 1023 > 2; k++)
+            ;
+        power = 6;
+    } else if (kind == 4) {                                          /* (k·5^7 of 65 bits: its last 12) */
+        for (k = 236118324143483ULL + next() % 236000000000000ULL; k * 78125 % 4096 - 2047 > 2; k++)
+            ;
+        power = 7;
+    }
+    if (kind == 5) {
+        for (tries = 0; tries < 2000; tries++) {                     /* (one power of two in some 50) */
+            double d = double_of((unsigned long long)(1 + below(2046)) << 52);
+            snprintf(s, sizeof s, "%.14e", d);
+            snprintf(exact, sizeof exact, "%.60e", d);
+            if (!strncmp(s, exact, 16) && strspn(exact + 16, "0") < 40 && strtod(s, NULL) == d)
+                break;
+        }
+    }
+    if (kind == 6) {                                                 /* (about 2^-1022, the least normal, half of the time or more; else down to 0) */
+        k = 110000000000000ULL + next() % 220000000000000ULL;
+        power = -322 - (below(2) ? (int)below(16) : 0);
+    }
+    if (kind != 5 || tries == 2000)
+        snprintf(s, sizeof s, "%llue%d", k, power);
+    bits = bits_of(strtod(s, NULL)) + (below(3) ? (unsigned long long)below(7) - 3 : 0);
+    return below(4) ? bits : bits ^ SIGN;
+}
+
+/* a double to print: any, or one beside its 15 digits */
+static unsigned long long printed_double(void) { return below(3) ? some_double() : read_back(); }
+
 static void compare_double_case(text *t)
 {
     unsigned long long a = some_double(), b, kept;
@@ -479,7 +523,7 @@ static void compare_double_case(text *t)
 
 static void print_number_case(text *t)
 {
-    unsigned long long bits = some_double();
+    unsigned long long bits = printed_double();
     double d = double_of(bits);
     unsigned valueint;
     switch (below(6)) {
@@ -883,7 +927,7 @@ static long tree_item(text *t, size_t depth, int format, int named, size_t most)
     case 1: return name + 5;
     case 2: case 4: return name + 4;
     case 8: {
-        unsigned long long bits = some_double();
+        unsigned long long bits = printed_double();
         double d = double_of(bits);
         int valueint;
         switch (below(6)) {
@@ -2151,13 +2195,16 @@ static const unsigned long long FIXED_COMPARE[][2] = {
     {GREATEST, GREATEST | SIGN}, {GREATEST, GREATEST - 1}, {0x0010000000000000ULL, 0x000FFFFFFFFFFFFFULL}};
 
 /* print_number's fixed cases beside the edges: a double and the valueint beside it. The original writes valueint alone
-   when the double equals it (so -0 with 0 is « 0 », and -0 with 1 is « -0 »); else 15 digits when they give back a
-   double its comparison says is equal (the greatest double: 15 digits give back infinity, equal to it), else 17 */
+   when the double equals it (so -0 with 0 is « 0 », and -0 with 1, or with an int whose one byte is not zero, is « -0 »);
+   else 15 digits when they give back a double its comparison says is equal (the greatest double: 15 digits give back
+   infinity, equal to it), else 17 (the doubles of the last power of two too, that 15 digits give back as a double) */
 static const struct { double value; int valueint; } FIXED_PRINT_NUMBER[] = {
     {0, 0}, {-0.0, 0}, {-0.0, 1}, {0, 1}, {1, 1}, {1, 0}, {-1, -1}, {1.5, 1}, {-1.5, -1}, {100, 100}, {100, 0}, {123456, 123456},
     {2147483647.0, 2147483647}, {2147483647.0, 0}, {2147483648.0, 2147483647}, {-2147483648.0, -2147483647 - 1},
     {-2147483649.0, -2147483647 - 1}, {1e15, 2147483647}, {1e16, 2147483647}, {1.7976931348623157e308, 2147483647},
-    {-1.7976931348623157e308, -2147483647 - 1}, {9007199254740993.0, 2147483647}, {0.1 + 0.2, 0}, {1.0 / 3, 0}, {0x1p-25, 0}};
+    {-1.7976931348623157e308, -2147483647 - 1}, {9007199254740993.0, 2147483647}, {0.1 + 0.2, 0}, {1.0 / 3, 0}, {0x1p-25, 0},
+    {-0.0, 256}, {-0.0, 65536}, {-0.0, 16777216}, {9.1234567890123456e307, 2147483647}, {1.2345678901234567e308, 2147483647},
+    {-1.7654321098765432e308, -2147483647 - 1}};
 
 static const char *FIXED_PARSE_NUMBER[] = {
     /* the run the original copies (digits, signs, points, e and E) and the prefix of it strtod reads; nothing: refused */
@@ -2508,22 +2555,24 @@ static int special(text *t, const char *leaf, size_t number)
             return 1;
         }
         k -= 5;
-        if (k < 80) {
+        enum { PAIRS = sizeof FIXED_PRINT_NUMBER / sizeof *FIXED_PRINT_NUMBER, PATTERNS = sizeof EDGE_BITS / sizeof *EDGE_BITS,
+               NUMBERS = PAIRS + PATTERNS + sizeof EDGE_VALUES / sizeof *EDGE_VALUES };
+        if (k < NUMBERS) {
             double d;
             int valueint = 0;
-            if (k < 25)
+            if (k < PAIRS)
                 d = FIXED_PRINT_NUMBER[k].value, valueint = FIXED_PRINT_NUMBER[k].valueint;
-            else if (k < 44)
-                d = double_of(EDGE_BITS[k - 25]);
+            else if (k < PAIRS + PATTERNS)
+                d = double_of(EDGE_BITS[k - PAIRS]);
             else {
-                d = EDGE_VALUES[k - 44];
+                d = EDGE_VALUES[k - PAIRS - PATTERNS];
                 valueint = d >= 2147483647.0 ? 2147483647 : d <= -2147483648.0 ? -2147483647 - 1 : (int)d;
             }
             put_two(t, (size_t)printed_number(d, valueint) + 2), put(t, 0), put(t, 8);
             put_bits(t, bits_of(d)), put_int(t, (unsigned)valueint);
             return 1;
         }
-        k -= 80;
+        k -= NUMBERS;
         if (k < 4) {
             /* an object whose child's name is long: 255, 256, 3000 bytes unformatted, 256 formatted (at the least length:
                the text, its zero and one more) */
