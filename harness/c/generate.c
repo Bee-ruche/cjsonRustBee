@@ -15,6 +15,7 @@
      kept whole, a text whose every byte is written as six, two texts of unequal lengths up to the bound).
    The order is drawn too. A wrong leaf that is accepted names a path these cases do not reach: add the case here. */
 #include <float.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -3875,6 +3876,100 @@ static const char *FIXED_PRINT[] = {"", "plain", "quote \" and \\ slash", "tab\t
     "\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001"
     "\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001"};
 
+/* For bee/check.sh, never the judge: « generate --first-difference CASES EXPECTED ANSWERS » shows a person the first case
+   answered otherwise. */
+static uint32_t get32(const uint8_t *at)
+{
+    return (uint32_t)at[0] | (uint32_t)at[1] << 8 | (uint32_t)at[2] << 16 | (uint32_t)at[3] << 24;
+}
+
+static uint8_t *whole(const char *path, size_t *size)
+{
+    FILE *in = fopen(path, "rb");
+    uint8_t *data = NULL;
+    size_t room = 0, got;
+    *size = 0;
+    if (!in)
+        return NULL;
+    do {
+        if (*size == room) {
+            uint8_t *more = realloc(data, room = room ? 2 * room : 65536);
+            if (!more) {
+                free(data);
+                fclose(in);
+                return NULL;
+            }
+            data = more;
+        }
+        got = fread(data + *size, 1, room - *size, in);
+        *size += got;
+    } while (got);
+    fclose(in);
+    return data;
+}
+
+/* `size` bytes at `at`, in hexadecimal: `most` of them at most, from byte `from` on. */
+static void show(const char *what, const uint8_t *at, size_t size, size_t from, size_t most)
+{
+    size_t i;
+    printf("%s, %zu byte%s", what, size, size == 1 ? "" : "s");
+    if (from)
+        printf(", from byte %zu", from);
+    putchar(':');
+    for (i = from; i < size && i - from < most; i++)
+        printf(" %02x", at[i]);
+    puts(i < size ? " ..." : "");
+}
+
+/* One answer of a file of answers (<u32 index><u8 status><u32 length><bytes>), or that the file ends before it. */
+static void show_answer(const char *who, const uint8_t *file, size_t size, size_t at, size_t from)
+{
+    size_t length;
+    if (size < at || size - at < 9) {
+        printf("%s: nothing, its answers end before this case\n", who);
+        return;
+    }
+    length = get32(file + at + 5);
+    if (length > size - at - 9)
+        length = size - at - 9;
+    printf("%s: status %u (%s)\n", who, file[at + 4], file[at + 4] ? "refused" : "answered");
+    show("  its answer", file + at + 9, length, from, 256);
+}
+
+/* The first case whose two answers differ: the case whole, what the original answers and what the leaf answers, each
+ * from a little before their first byte that differs. */
+static int first_difference(const char *cases, const char *expected, const char *answers)
+{
+    size_t nc, ne, na, c = 0, at = 0;
+    uint8_t *C = whole(cases, &nc), *E = whole(expected, &ne), *A = whole(answers, &na);
+    uint32_t index;
+    if (!C || !E || !A) {
+        fputs("generate: a file to compare cannot be read\n", stderr);
+        return 3;
+    }
+    for (index = 0; nc - c >= 4 && get32(C + c) <= nc - c - 4; index++) {
+        size_t size = get32(C + c), length;
+        if (ne - at < 9 || get32(E + at + 5) > ne - at - 9)
+            break;
+        length = 9 + (size_t)get32(E + at + 5);
+        if (na - at < length || memcmp(E + at, A + at, length) != 0) {  /* (equal so far: the same offset in both) */
+            size_t same = 9, from;
+            while (same < length && same < na - at && E[at + same] == A[at + same])
+                same++;
+            from = same - 9 > 64 ? same - 9 - 64 : 0;
+            printf("case %u of the file; the answers differ from their byte %zu on\n", index, same - 9);
+            show("the input", C + c + 4, size, 0, size);
+            show_answer("the original", E, ne, at, from);
+            show_answer("the leaf", A, na, at, from);
+            return 0;
+        }
+        c += 4 + size;
+        at += length;
+    }
+    puts("the answers to every case read are the same: one of the files is cut short, or holds more after them");
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     char seed[72] = {0};
@@ -3883,6 +3978,8 @@ int main(int argc, char **argv)
     size_t known = 0, count, i, bound;
     text *cases;
     FILE *out;
+    if (argc == 5 && !strcmp(argv[1], "--first-difference"))
+        return first_difference(argv[2], argv[3], argv[4]);
     if (argc < 3 || argc > 4 || (count = strtoul(argv[2], NULL, 10)) < 1)
         return 2;
     /* (each leaf's bound is its unit's « case_bytes » in bee/reference/project.json: no case is ever longer) */
