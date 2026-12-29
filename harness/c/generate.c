@@ -2407,7 +2407,10 @@ static int special(text *t, const char *leaf, size_t number)
             "\"a\\u0000b\"", "\"\\uzzzz\"", "\"\\u00G1\"", "\"\\ud800\"", "\"\\udc00\"", "\"\\udfff\"", "\"\\ud800\\u0041\"",
             "\"\\ud800\\udbff\"", "\"\\ud800\\ue000\"", "\"\\ud800x\\udc00\"", "\"\\ud800\\Udc00\"", "\"\\ud800\\udc0\"", "\"\\u12\"",
             "\"\\u\"", "\"\\x\"", "\"\\U0041\"", "\"\\'\"", "\"abc", "\"abc\\", "\"abc\\\"", "abc\"", "\"", "\"\\", " \"a\"",
-            "\"\\u0041\\", "\"\\\\\\\"\"", "\"\\\\\"\"", "\"caf\xc3\xa9\"", "\"\x01\x1f\x7f\x80\xff\""};
+            "\"\\u0041\\", "\"\\\\\\\"\"", "\"\\\\\"\"", "\"caf\xc3\xa9\"", "\"\x01\x1f\x7f\x80\xff\"",
+            /* a backslash among the four places of a \u: the original reads the four, then goes on at the byte after them: the
+               second backslash of a pair, which takes the closing quote with it, or a letter that is no longer an escape */
+            "\"\\u0 e\\\\\"", "\"\\u000\\\\\"", "\"\\u0\\\\\\\\\"", "\"\\u000\\nx\"", "\"\\u000\\\"\"", "\"ab\\ud80\\\\\" "};
         static const size_t rooms[] = {0, 1, 2, 3, 4, 5, 6, 256};
         size_t count = sizeof strings / sizeof *strings, at;
         if (number < count) { put_offset(t, 65535); put_offset(t, 0); puts_in(t, strings[number]); return 1; }
@@ -2673,6 +2676,9 @@ static int special(text *t, const char *leaf, size_t number)
             "\"%dc00\"", "{\"%dc00\":1}", "[\"%dfff\"]", "\"ab\\", "[\"ab\\", "{\"ab\\", "{\"a\":\"bc\\",
             /* a high surrogate, then one of the two bytes that begin its low one, and another in the other's place */
             "\"%d800\\Udc00\"", "\"%d800xudc00\"", "[\"%d83d\\nde00\"]", "{\"%d83d/ude00\":1}",
+            /* a backslash among the four places of a \u: the original reads the four, then goes on at the byte after them: the
+               second backslash of a pair, which takes the closing quote with it, or a letter that is no longer an escape */
+            "\"%0 e\\\\\"", "[\"%000\\\\\"]", "{\"%0 e\\\\\":1}", "{\"a\":\"%0\\\\\\\\\"}", "\"%000\\nx\"", "[\"%000\\\"\",1]",
             "\"\001\002\003\004\005\006\007\010\011\012\013\014\015\016\017\020\021\022\023\024\025\026\027\030\031\032\033\034\035\036\037\"",
             "{\"\001\002\003\004\005\006\007\010\011\012\013\014\015\016\017\020\021\022\023\024\025\026\027\030\031\032\033\034\035\036\037\":\"\037\001\"}"};
         /* the deep ones: 1001 arrays; 1000 around an object; 999 around an object around an array; arrays and objects in
