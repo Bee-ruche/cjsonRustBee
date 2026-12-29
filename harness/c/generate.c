@@ -3954,7 +3954,7 @@ static int first_difference(const char *cases, const char *expected, const char 
         length = 9 + (size_t)get32(E + at + 5);
         if (na - at < length || memcmp(E + at, A + at, length) != 0) {  /* (equal so far: the same offset in both) */
             size_t same = 9, from;
-            while (same < length && same < na - at && E[at + same] == A[at + same])
+            while (same < length && same < na - at && same - 9 < get32(A + at + 5) && E[at + same] == A[at + same])
                 same++;
             from = same - 9 > 64 ? same - 9 - 64 : 0;
             printf("case %u of the file; the answers differ from their byte %zu on\n", index, same - 9);
