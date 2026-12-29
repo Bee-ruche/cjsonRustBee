@@ -4,7 +4,8 @@
 #                                   CHECK line the hive gives with its task; by hand, the first lines of
 #                                   bee/sandbox/docker.sh say how.
 # It builds the reference, then the leaf's driver three times (three nonces); for each build it draws the manifest's
-# count of cases anew and compares the leaf's answers with the original's, file against file.
+# count of cases anew and compares the leaf's answers with the original's, file against file; where they differ, it shows
+# the first such case.
 # What the judge does that this does not: it draws its own cases when it judges; it runs each build twice, on the
 # cases in two orders of its own; it bounds each build and each run in time and memory (bee/reference/project.json);
 # it builds with rustc 1.75, edition 2021 (use nothing newer: this check says which rustc it used).
@@ -26,6 +27,10 @@ for build in 1 2 3; do
     mkdir "$work/unit$build"
     od -An -N32 -tx1 /dev/urandom | tr -d ' \n' | BEE_SRC="$PWD" BEE_OUT="$work/unit$build" sh bee/reference/build-unit "$leaf"
     "$work/unit$build/driver" "$work/cases$build" "$work/answers$build" || { echo "check: the driver of $leaf failed (build $build, seed $seed)" >&2; exit 1; }
-    cmp "$work/expected$build" "$work/answers$build" || { echo "check: $leaf does not answer as the original (build $build, seed $seed)" >&2; exit 1; }
+    cmp -s "$work/expected$build" "$work/answers$build" || {
+        echo "check: $leaf does not answer as the original (build $build, seed $seed); the first case that differs:" >&2
+        "$work/reference/generate" --first-difference "$work/cases$build" "$work/expected$build" "$work/answers$build" >&2 || true
+        exit 1; }
+    rm -f "$work/cases$build" "$work/expected$build" "$work/answers$build"  # (the sandbox's /tmp holds one build's files, not three)
 done
 echo "check: $leaf answers as the original on $count cases, drawn anew for each of three builds ($(rustc --version | cut -d' ' -f1-2); the judge: rustc 1.75)"
