@@ -4,7 +4,7 @@
  "repo": "Bee-ruche/cjsonRustBee",
  "branch": "hive",
  "published": "main",
- "paused": false,
+ "paused": true,
  "tasks": "hive/tasks.jsonl",
  "check": "sh bee/check.sh {unit}",
  "protected": [
