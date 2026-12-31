@@ -7,8 +7,7 @@
 name: Hive
 on:
   schedule:
-    # Slowed on 2026-12-20 while the project is stopped (was "17,37,57 * * * *" with next_minutes 20): put both back to resume.
-    - cron: "17 */6 * * *"
+    - cron: "17,37,57 * * * *"
   workflow_dispatch:
 permissions: {}
 concurrency:
@@ -51,4 +50,4 @@ jobs:
       actions: write
     uses: Bee-ruche/hive/.github/workflows/next.yml@a1f78513b3e633cf0d9bf261f478c7d86341a79c
     with:
-      next_minutes: 0
+      next_minutes: 20
